@@ -8,20 +8,9 @@
       "distribution": "internal",
       "android": {
         "buildType": "apk"
-      },
-      "env": {
-        "EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY": "pk_test_ZWxlY3RyaWMtcmFwdG9yLTUxMTUuY2xlcmsuYWNjb3VudHMuZGV2JA",
-        "EXPO_PUBLIC_SUPABASE_URL": "https://zzjqbhnhbniqiidvhjlt.supabase.co",
-        "EXPO_PUBLIC_SUPABASE_ANON_KEY": "%YCVb3deg?B?d7h"
       }
     },
-    "production": {
-      "env": {
-        "EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY": "pk_test_ZWxlY3RyaWMtcmFwdG9yLTUxMTUuY2xlcmsuYWNjb3VudHMuZGV2JA",
-        "EXPO_PUBLIC_SUPABASE_URL": "https://zzjqbhnhbniqiidvhjlt.supabase.co",
-        "EXPO_PUBLIC_SUPABASE_ANON_KEY": "%YCVb3deg?B?d7h"
-      }
-    }
+    "production": {}
   },
   "submit": {
     "production": {}

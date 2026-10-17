@@ -1,23 +1,43 @@
-import React from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  TouchableOpacity,
-  ScrollView,
-  StatusBar,
-} from 'react-native';
-import { useRouter } from 'expo-router';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SportIcon } from '@/components/ui/sport-icon';
+import { DataService, Room } from '@/services/data.service';
 import { useUser } from '@clerk/expo';
 import { Ionicons } from '@expo/vector-icons';
-import { SportIcon } from '@/components/ui/sport-icon';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { useCallback, useState } from 'react';
+import {
+  ScrollView,
+  StatusBar,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 export default function HomeDashboardScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { user } = useUser();
-  const displayName = user?.firstName || 'Yuvraj';
+  const displayName = user?.firstName || 'Player'
+
+  const [myGames, setMyGames] = useState<(Room & { userRole?: 'host' | 'approved' | 'pending' })[]>([]);
+  const [openRooms, setOpenRooms] = useState<(Room & { distanceKm?: number })[]>([]);
+
+  // Automatically re-fetches whenever you return to the Home tab!
+  useFocusEffect(
+    useCallback(() => {
+      async function loadData() {
+        const [games, rooms] = await Promise.all([
+          DataService.getUserGames(user?.id),
+          DataService.getRooms({ maxDistanceKm: 15 }),
+        ]);
+        setMyGames(games);
+        setOpenRooms(rooms.filter((r) => r.host_id !== user?.id && r.host_id !== 'me'));
+      }
+      loadData();
+    }, [user])
+  );
+
 
   return (
     <View style={[styles.container, { paddingTop: insets.top }]}>
@@ -77,83 +97,118 @@ export default function HomeDashboardScreen() {
         {/* SECTION: YOUR GAMES */}
         <View style={styles.sectionHeaderRow}>
           <Text style={styles.sectionTitle}>Your games</Text>
-          <TouchableOpacity activeOpacity={0.7}>
-            <Text style={styles.seeAllText}>See all</Text>
+          {myGames.length > 0 && (
+            <TouchableOpacity activeOpacity={0.7}>
+              <Text style={styles.seeAllText}>See all ({myGames.length})</Text>
+            </TouchableOpacity>
+          )}
+        </View>
+
+        {myGames.length === 0 ? (
+          <TouchableOpacity
+            style={styles.emptyGameCard}
+            activeOpacity={0.8}
+            onPress={() => router.push('/rooms/create')}
+          >
+            <Ionicons name="calendar-outline" size={24} color="#1E60F4" />
+            <View style={{ flex: 1, marginLeft: 12 }}>
+              <Text style={styles.emptyTitle}>No games hosted yet</Text>
+              <Text style={styles.emptySub}>Tap to create and host your first match!</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color="#94A3B8" />
           </TouchableOpacity>
-        </View>
+        ) : (
+          myGames.map((game) => (
+            <TouchableOpacity
+              key={game.id}
+              style={styles.gameCard}
+              activeOpacity={0.85}
+              onPress={() => router.push(`/rooms/${game.id}`)}
+            >
+              <View style={styles.dateBadge}>
+                <Text style={styles.dateDayText}>GAME</Text>
+                <Text style={styles.dateNumText}>{game.spots_filled}</Text>
+              </View>
 
-        {/* Game Card 1 */}
-        <View style={styles.gameCard}>
-          <View style={styles.dateBadge}>
-            <Text style={styles.dateDayText}>SAT</Text>
-            <Text style={styles.dateNumText}>18</Text>
-          </View>
+              <View style={styles.gameInfo}>
+                <View style={styles.sportTitleRow}>
+                  <SportIcon sport={game.sport} size={18} />
+                  <Text style={styles.gameTitle}>{game.title}</Text>
+                </View>
+                <Text style={styles.gameLocation} numberOfLines={1}>
+                  {game.venue_name} · {game.time_text}
+                </Text>
+              </View>
 
-          <View style={styles.gameInfo}>
-            <View style={styles.sportTitleRow}>
-              <SportIcon sport="football" size={18} />
-              <Text style={styles.gameTitle}>Football, 5-a-side</Text>
-            </View>
-            <Text style={styles.gameLocation}>
-              Sector 18 Sports Ground · 6:30 AM
-            </Text>
-          </View>
+              {game.userRole === 'host' ? (
+                <View style={styles.hostBadge}>
+                  <Text style={styles.hostBadgeText}>Host</Text>
+                </View>
+              ) : game.userRole === 'approved' ? (
+                <View style={styles.approvedBadge}>
+                  <Text style={styles.approvedBadgeText}>Approved</Text>
+                </View>
+              ) : (
+                <View style={styles.pendingBadge}>
+                  <Text style={styles.pendingBadgeText}>Pending</Text>
+                </View>
+              )}
 
-          <View style={styles.approvedBadge}>
-            <Text style={styles.approvedBadgeText}>Approved</Text>
-          </View>
-        </View>
+            </TouchableOpacity>
+          ))
+        )}
 
-        {/* Game Card 2 */}
-        <View style={styles.gameCard}>
-          <View style={styles.dateBadge}>
-            <Text style={styles.dateDayText}>SUN</Text>
-            <Text style={styles.dateNumText}>19</Text>
-          </View>
 
-          <View style={styles.gameInfo}>
-            <View style={styles.sportTitleRow}>
-              <SportIcon sport="badminton" size={18} />
-              <Text style={styles.gameTitle}>Badminton doubles</Text>
-            </View>
-            <Text style={styles.gameLocation}>
-              Indoor Court, Phase 2 · 7:00 AM
-            </Text>
-          </View>
-
-          <View style={styles.pendingBadge}>
-            <Text style={styles.pendingBadgeText}>Pending</Text>
-          </View>
-        </View>
 
         {/* SECTION: OPEN NEAR YOU */}
         <View style={[styles.sectionHeaderRow, { marginTop: 28 }]}>
           <Text style={styles.sectionTitle}>Open near you</Text>
-          <View style={styles.distanceFilterPill}>
-            <Text style={styles.distanceFilterText}>Within 5 km</Text>
-          </View>
+          <TouchableOpacity
+            style={styles.distanceFilterPill}
+            onPress={() => router.push('/(tabs)/find')}
+          >
+            <Text style={styles.distanceFilterText}>View all</Text>
+          </TouchableOpacity>
         </View>
 
-        {/* Open Game Card */}
-        <TouchableOpacity
-          style={styles.openGameCard}
-          activeOpacity={0.85}
-          onPress={() => router.push('/(tabs)/find')}
-        >
-          <View style={styles.openGameLeft}>
-            <View style={styles.openSportIconBox}>
-              <SportIcon sport="cricket" size={24} />
-            </View>
-            <View>
-              <Text style={styles.openGameTitle}>Cricket, 8 a side</Text>
-              <Text style={styles.openGameSub}>2.4 km away · Sun 8:00 AM</Text>
+        {openRooms.length === 0 ? (
+          <View style={styles.emptyGameCard}>
+            <Ionicons name="compass-outline" size={24} color="#1E60F4" style={{ marginRight: 12 }} />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.emptyTitle}>No open games right now</Text>
+              <Text style={styles.emptySub}>Host a match or check back later!</Text>
             </View>
           </View>
+        ) : (
+          openRooms.slice(0, 3).map((room) => {
+            const spotsRemaining = Math.max(0, room.players_needed - room.spots_filled);
+            return (
+              <TouchableOpacity
+                key={room.id}
+                style={styles.openGameCard}
+                activeOpacity={0.85}
+                onPress={() => router.push(`/rooms/${room.id}`)}
+              >
+                <View style={styles.openGameLeft}>
+                  <View style={styles.openSportIconBox}>
+                    <SportIcon sport={room.sport} size={24} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.openGameTitle}>{room.title}</Text>
+                    <Text style={styles.openGameSub}>
+                      {room.distanceKm !== undefined ? `${room.distanceKm.toFixed(1)} km away · ` : ''}
+                      {room.date_text} {room.time_text}
+                    </Text>
+                  </View>
+                </View>
 
-          <View style={styles.spotsBadge}>
-            <Text style={styles.spotsBadgeText}>3 spots left</Text>
-          </View>
-        </TouchableOpacity>
+                <View style={styles.spotsBadge}>
+                  <Text style={styles.spotsBadgeText}>{spotsRemaining} spots left</Text>
+                </View>
+              </TouchableOpacity>
+            );
+          })
+        )}
       </ScrollView>
     </View>
   );
@@ -283,6 +338,27 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 16,
   },
+  emptyGameCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#EFF6FF',
+    borderRadius: 16,
+    padding: 16,
+    borderWidth: 1.5,
+    borderColor: '#BFDBFE',
+    borderStyle: 'dashed',
+    marginBottom: 12,
+  },
+  emptyTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#0F172A',
+  },
+  emptySub: {
+    fontSize: 12,
+    color: '#64748B',
+    marginTop: 2,
+  },
   sectionTitle: {
     fontSize: 20,
     fontWeight: '800',
@@ -356,6 +432,17 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: '#64748B',
   },
+  hostBadge: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 9999,
+    backgroundColor: '#EFF6FF',
+  },
+  hostBadgeText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#1E60F4',
+  },
   approvedBadge: {
     paddingHorizontal: 12,
     paddingVertical: 6,
@@ -371,12 +458,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 9999,
-    backgroundColor: '#F1F5F9',
+    backgroundColor: '#FFFBEB',
   },
   pendingBadgeText: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#64748B',
+    color: '#B45309',
   },
   openGameCard: {
     flexDirection: 'row',

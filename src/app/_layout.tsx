@@ -10,8 +10,11 @@ import { AnimatedSplashOverlay } from '@/components/animated-icon';
 
 WebBrowser.maybeCompleteAuthSession();
 
-const DEFAULT_CLERK_KEY = 'pk_test_ZWxlY3RyaWMtcmFwdG9yLTUxMTUuY2xlcmsuYWNjb3VudHMuZGV2JA';
-const publishableKey = process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY || DEFAULT_CLERK_KEY;
+const publishableKey = process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY || '';
+
+if (!publishableKey) {
+  console.warn('[Clerk] Missing EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY in environment variables.');
+}
 
 SplashScreen.preventAutoHideAsync();
 

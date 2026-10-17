@@ -1,21 +1,24 @@
-import React, { useState } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  TouchableOpacity,
-  ScrollView,
-  StatusBar,
-  TextInput,
-
-  Platform,
-  KeyboardAvoidingView,
-  Alert,
-} from 'react-native';
-import { useRouter } from 'expo-router';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
 import { SportIcon } from '@/components/ui/sport-icon';
+import { Ionicons } from '@expo/vector-icons';
+import { useRouter } from 'expo-router';
+import { useState } from 'react';
+import {
+  Alert,
+  KeyboardAvoidingView,
+  Platform,
+  StatusBar,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { KeyboardAwareScrollView } from 'react-native-keyboard-aware-scroll-view';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import { DataService } from '@/services/data.service';
+import { useUser } from '@clerk/expo';
+
 
 const SPORTS = [
   { id: 'football', name: 'Football', icon: 'football' },
@@ -27,9 +30,13 @@ const SPORTS = [
 
 const SKILL_LEVELS = ['All levels', 'Beginner', 'Intermediate', 'Advanced'] as const;
 
+
+
 export default function CreateRoomScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { user } = useUser(); // <--- ADD THIS LINE
+
 
   const [selectedSport, setSelectedSport] = useState('football');
   const [roomTitle, setRoomTitle] = useState('Football, 5-a-side');
@@ -59,16 +66,35 @@ export default function CreateRoomScreen() {
     }
 
     setLoading(true);
-    // Simulate room creation and navigate back or to the room details
-    setTimeout(() => {
-      setLoading(false);
-      Alert.alert('Room Created 🎉', `"${roomTitle}" has been hosted successfully!`, [
+    try {
+      const sportObj = SPORTS.find((s) => s.id === selectedSport);
+      const hostName = user?.firstName || user?.fullName || 'Host';
+      const hostId = user?.id || 'me';
+      const newRoom = await DataService.createRoom({
+        host_id: hostId,
+        host_name: hostName,
+        sport: selectedSport,
+        sport_name: sportObj?.name || 'Sports',
+        title: roomTitle.trim(),
+        venue_name: venue.trim(),
+        date_text: dateText.trim(),
+        time_text: timeText.trim(),
+        players_needed: playersNeeded,
+        skill_level: selectedSkill,
+        latitude: 28.5705,
+        longitude: 77.3210,
+      });
+      Alert.alert('Room Created 🎉', `"${newRoom.title}" has been hosted successfully!`, [
         {
           text: 'View in Games',
           onPress: () => router.replace('/(tabs)'),
         },
       ]);
-    }, 400);
+    } catch {
+      Alert.alert('Error', 'Failed to create room. Please try again.');
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
@@ -91,12 +117,15 @@ export default function CreateRoomScreen() {
 
       <KeyboardAvoidingView
         style={{ flex: 1 }}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
-        <ScrollView
+        <KeyboardAwareScrollView
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
+          enableOnAndroid={true}
+          enableAutomaticScroll={true}
+          extraScrollHeight={Platform.OS === 'ios' ? 20 : 40}
         >
           {/* 1. SPORT PICKER */}
           <Text style={styles.fieldLabel}>Sport</Text>
@@ -233,7 +262,7 @@ export default function CreateRoomScreen() {
               );
             })}
           </View>
-        </ScrollView>
+        </KeyboardAwareScrollView>
 
         {/* BOTTOM CTA BAR */}
         <View
