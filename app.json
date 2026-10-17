@@ -43,7 +43,8 @@
         {
           "locationAlwaysAndWhenInUsePermission": "Allow PlayMate to use your location to find and host games near you."
         }
-      ]
+      ],
+      "@react-native-community/datetimepicker"
     ],
     "experiments": {
       "typedRoutes": true,
