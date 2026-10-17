@@ -1,4 +1,8 @@
+import { LocationPickerModal, SelectedLocation } from '@/components/ui/location-picker-modal';
 import { SportIcon } from '@/components/ui/sport-icon';
+import { useLocation } from '@/context/location-context';
+import { DataService } from '@/services/data.service';
+import { useUser } from '@clerk/expo';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
@@ -16,16 +20,22 @@ import {
 import { KeyboardAwareScrollView } from 'react-native-keyboard-aware-scroll-view';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { DataService } from '@/services/data.service';
-import { useUser } from '@clerk/expo';
 
+interface SportOption {
+  id: string;
+  name: string;
+  icon: string;
+  defaultPlayers: number;
+  defaultTitle: string;
+}
 
-const SPORTS = [
-  { id: 'football', name: 'Football', icon: 'football' },
-  { id: 'cricket', name: 'Cricket', icon: 'cricket' },
-  { id: 'badminton', name: 'Badminton', icon: 'badminton' },
-  { id: 'tennis', name: 'Tennis', icon: 'tennis' },
-  { id: 'basketball', name: 'Basketball', icon: 'basketball' },
+const SPORTS: SportOption[] = [
+  { id: 'football', name: 'Football', icon: 'football', defaultPlayers: 10, defaultTitle: 'Football, 5-a-side' },
+  { id: 'cricket', name: 'Cricket', icon: 'cricket', defaultPlayers: 16, defaultTitle: 'Cricket, 8 a side' },
+  { id: 'badminton', name: 'Badminton', icon: 'badminton', defaultPlayers: 4, defaultTitle: 'Badminton doubles' },
+  { id: 'tennis', name: 'Tennis', icon: 'tennis', defaultPlayers: 4, defaultTitle: 'Tennis doubles' },
+  { id: 'basketball', name: 'Basketball', icon: 'basketball', defaultPlayers: 10, defaultTitle: 'Basketball, 5v5' },
+  { id: 'table-tennis', name: 'Table tennis', icon: 'table-tennis', defaultPlayers: 4, defaultTitle: 'Table tennis doubles' },
 ];
 
 const SKILL_LEVELS = ['All levels', 'Beginner', 'Intermediate', 'Advanced'] as const;
@@ -35,17 +45,40 @@ const SKILL_LEVELS = ['All levels', 'Beginner', 'Intermediate', 'Advanced'] as c
 export default function CreateRoomScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { user } = useUser(); // <--- ADD THIS LINE
-
+  const { user } = useUser();
+  const { location } = useLocation();
 
   const [selectedSport, setSelectedSport] = useState('football');
   const [roomTitle, setRoomTitle] = useState('Football, 5-a-side');
-  const [venue, setVenue] = useState('Sector 18 Sports Ground, Noida');
+  const defaultVenue = location.name
+    ? `${location.name} Sports Ground`
+    : 'Sector 18 Sports Ground, Noida';
+  const [customVenue, setCustomVenue] = useState<string | null>(null);
+  const venue = customVenue ?? defaultVenue;
+  const [venueSubtitle, setVenueSubtitle] = useState<string | null>(null);
+  const [showLocationModal, setShowLocationModal] = useState(false);
+  const [roomCoordinates, setRoomCoordinates] = useState<{
+    latitude: number;
+    longitude: number;
+  }>({
+    latitude: location.latitude,
+    longitude: location.longitude,
+  });
+
   const [dateText, setDateText] = useState('Sat, 18 Oct');
   const [timeText, setTimeText] = useState('6:30 AM');
   const [playersNeeded, setPlayersNeeded] = useState(10);
   const [selectedSkill, setSelectedSkill] = useState<(typeof SKILL_LEVELS)[number]>('Intermediate');
   const [loading, setLoading] = useState(false);
+
+  const handleVenueSelect = (selected: SelectedLocation) => {
+    setCustomVenue(selected.title);
+    setVenueSubtitle(selected.subtitle || null);
+    setRoomCoordinates({
+      latitude: selected.latitude,
+      longitude: selected.longitude,
+    });
+  };
 
   const handleIncrement = () => {
     setPlayersNeeded((prev) => Math.min(prev + 1, 50));
@@ -81,8 +114,8 @@ export default function CreateRoomScreen() {
         time_text: timeText.trim(),
         players_needed: playersNeeded,
         skill_level: selectedSkill,
-        latitude: 28.5705,
-        longitude: 77.3210,
+        latitude: roomCoordinates.latitude,
+        longitude: roomCoordinates.longitude,
       });
       Alert.alert('Room Created 🎉', `"${newRoom.title}" has been hosted successfully!`, [
         {
@@ -139,10 +172,8 @@ export default function CreateRoomScreen() {
                   activeOpacity={0.8}
                   onPress={() => {
                     setSelectedSport(sport.id);
-                    if (sport.id === 'football') setRoomTitle('Football, 5-a-side');
-                    else if (sport.id === 'badminton') setRoomTitle('Badminton doubles');
-                    else if (sport.id === 'cricket') setRoomTitle('Cricket, 8 a side');
-                    else setRoomTitle(`${sport.name} Match`);
+                    setRoomTitle(sport.defaultTitle);
+                    setPlayersNeeded(sport.defaultPlayers);
                   }}
                 >
                   <SportIcon sport={sport.icon} size={22} />
@@ -172,17 +203,43 @@ export default function CreateRoomScreen() {
           </View>
 
           {/* 3. VENUE */}
-          <Text style={[styles.fieldLabel, { marginTop: 24 }]}>Venue</Text>
-          <View style={[styles.inputContainer, styles.inputContainerActive]}>
-            <TextInput
-              style={styles.textInput}
-              value={venue}
-              onChangeText={setVenue}
-              placeholder="Search or enter ground / court name"
-              placeholderTextColor="#94A3B8"
-            />
+          <View style={styles.venueHeaderRow}>
+            <Text style={[styles.fieldLabel, { marginTop: 0 }]}>Venue</Text>
+            <TouchableOpacity
+              activeOpacity={0.7}
+              onPress={() => setShowLocationModal(true)}
+              style={styles.browseVenuesBtn}
+            >
+              <Ionicons name="search" size={13} color="#1E60F4" />
+              <Text style={styles.browseVenuesText}>Search / Browse</Text>
+            </TouchableOpacity>
           </View>
-          <Text style={styles.helperText}>Venues are limited to Delhi NCR.</Text>
+
+          <TouchableOpacity
+            style={[styles.inputContainer, styles.venueCardContainer]}
+            activeOpacity={0.85}
+            onPress={() => setShowLocationModal(true)}
+          >
+            <View style={styles.venueIconCircle}>
+              <Ionicons name="location" size={20} color="#1E60F4" />
+            </View>
+            <View style={{ flex: 1, marginRight: 8 }}>
+              <Text style={styles.venueCardTitle} numberOfLines={1}>
+                {venue}
+              </Text>
+              <Text style={styles.venueCardSubtitle} numberOfLines={1}>
+                {venueSubtitle || (customVenue ? 'Custom venue' : `Venues near ${location.city || location.name || 'your area'}`)}
+              </Text>
+            </View>
+            <View style={styles.venueChangePill}>
+              <Text style={styles.venueChangeText}>Change</Text>
+            </View>
+          </TouchableOpacity>
+          <Text style={styles.helperText}>
+            {venueSubtitle
+              ? `📍 ${venueSubtitle}`
+              : `Venues near ${location.city || location.name || 'your area'}.`}
+          </Text>
 
           {/* 4. DATE & TIME */}
           <View style={styles.rowTwoCols}>
@@ -283,6 +340,16 @@ export default function CreateRoomScreen() {
           </TouchableOpacity>
         </View>
       </KeyboardAvoidingView>
+
+      <LocationPickerModal
+        visible={showLocationModal}
+        onClose={() => setShowLocationModal(false)}
+        onSelect={handleVenueSelect}
+        title="Select Game Venue"
+        placeholder="Search sports ground, turf, or address..."
+        showCurrentLocationOption={true}
+        allowCustomEntry={true}
+      />
     </View>
   );
 }
@@ -453,5 +520,64 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 16,
     fontWeight: '700',
+  },
+  venueHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 24,
+    marginBottom: 8,
+  },
+  browseVenuesBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingVertical: 4,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+    backgroundColor: '#EFF6FF',
+  },
+  browseVenuesText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#1E60F4',
+  },
+  venueCardContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    borderColor: '#1E60F4',
+    backgroundColor: '#FAFCFF',
+  },
+  venueIconCircle: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: '#EFF6FF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 12,
+  },
+  venueCardTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#0F172A',
+    marginBottom: 2,
+  },
+  venueCardSubtitle: {
+    fontSize: 12,
+    color: '#64748B',
+  },
+  venueChangePill: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 12,
+    backgroundColor: '#EFF6FF',
+  },
+  venueChangeText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#1E60F4',
   },
 });

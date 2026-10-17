@@ -37,7 +37,13 @@
           "imageWidth": 120
         }
       ],
-      "expo-secure-store"
+      "expo-secure-store",
+      [
+        "expo-location",
+        {
+          "locationAlwaysAndWhenInUsePermission": "Allow PlayMate to use your location to find and host games near you."
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,

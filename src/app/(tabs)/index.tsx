@@ -14,28 +14,35 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { useLocation } from '@/context/location-context';
+
 export default function HomeDashboardScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { user } = useUser();
-  const displayName = user?.firstName || 'Player'
+  const { location, requestLocation } = useLocation();
+  const displayName = user?.firstName || 'Player';
 
   const [myGames, setMyGames] = useState<(Room & { userRole?: 'host' | 'approved' | 'pending' })[]>([]);
   const [openRooms, setOpenRooms] = useState<(Room & { distanceKm?: number })[]>([]);
 
-  // Automatically re-fetches whenever you return to the Home tab!
+  // Automatically re-fetches whenever you return to the Home tab or location changes!
   useFocusEffect(
     useCallback(() => {
       async function loadData() {
         const [games, rooms] = await Promise.all([
           DataService.getUserGames(user?.id),
-          DataService.getRooms({ maxDistanceKm: 15 }),
+          DataService.getRooms({
+            maxDistanceKm: 15,
+            userLat: location.latitude,
+            userLng: location.longitude,
+          }),
         ]);
         setMyGames(games);
         setOpenRooms(rooms.filter((r) => r.host_id !== user?.id && r.host_id !== 'me'));
       }
       loadData();
-    }, [user])
+    }, [user, location.latitude, location.longitude])
   );
 
 
@@ -46,10 +53,16 @@ export default function HomeDashboardScreen() {
 
       {/* TOP HEADER */}
       <View style={styles.header}>
-        <View style={styles.locationRow}>
+        <TouchableOpacity
+          style={styles.locationRow}
+          activeOpacity={0.7}
+          onPress={() => requestLocation()}
+        >
           <Ionicons name="location-outline" size={16} color="#1E60F4" />
-          <Text style={styles.locationText}>Delhi NCR</Text>
-        </View>
+          <Text style={styles.locationText} numberOfLines={1}>
+            {location.city || location.name || 'Delhi NCR'}
+          </Text>
+        </TouchableOpacity>
 
         <TouchableOpacity style={styles.notificationButton} activeOpacity={0.7}>
           <Ionicons name="notifications-outline" size={22} color="#0F172A" />

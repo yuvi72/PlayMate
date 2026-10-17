@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
+import { useLocation } from '@/context/location-context';
 import {
   View,
   Text,
@@ -36,7 +37,26 @@ const INITIAL_SPORTS: SportItem[] = [
 export default function OnboardingStep1Screen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const [selectedCity, setSelectedCity] = useState('Delhi NCR');
+  const { location } = useLocation();
+
+  const detectedCity = useMemo(() => {
+    if (!location.city) return 'Delhi NCR';
+    const cityLower = location.city.toLowerCase();
+    const match = CITIES.find(
+      (c) =>
+        c.toLowerCase() === cityLower ||
+        (c === 'Delhi NCR' &&
+          ['delhi', 'noida', 'gurgaon', 'gurugram', 'faridabad', 'ghaziabad'].some((k) =>
+            cityLower.includes(k)
+          )) ||
+        (c === 'Bangalore' && cityLower.includes('bengaluru'))
+    );
+    return match || 'Delhi NCR';
+  }, [location.city]);
+
+  const [customCity, setCustomCity] = useState<string | null>(null);
+  const selectedCity = customCity ?? detectedCity;
+  const setSelectedCity = (city: string) => setCustomCity(city);
 
   const [sports, setSports] = useState<SportItem[]>(INITIAL_SPORTS);
   const [selectedSportIds, setSelectedSportIds] = useState<string[]>([
