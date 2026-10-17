@@ -17,6 +17,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useUser } from '@clerk/expo';
 import { Ionicons } from '@expo/vector-icons';
 import { DataService, UserSportSelection } from '@/services/data.service';
+import { useOnboarding } from '@/context/onboarding-context';
 
 const AGE_RANGES = ['18 to 24', '25 to 34', '35 to 44', '45+'] as const;
 const FREQUENCIES = ['Once a month', 'Weekly', 'Most days'] as const;
@@ -27,6 +28,7 @@ export default function OnboardingStep2Screen() {
   const insets = useSafeAreaInsets();
   const params = useLocalSearchParams();
   const { user } = useUser();
+  const { markOnboardingCompleted } = useOnboarding();
 
 
   const [selectedAge, setSelectedAge] = useState<(typeof AGE_RANGES)[number]>('25 to 34');
@@ -50,7 +52,18 @@ export default function OnboardingStep2Screen() {
 
       // If user is authenticated with Clerk, save directly to Supabase via DataService
       if (user?.id) {
-        // Upsert user profile
+        let selectedCityId: string | null = null;
+        try {
+          const cities = await DataService.getCities();
+          const matched = cities.find(
+            (c) => c.name.toLowerCase() === cityName.toLowerCase()
+          );
+          if (matched) selectedCityId = matched.id;
+        } catch {
+          // ignore error fetching cities
+        }
+
+        // 1. Upsert user profile in Supabase with onboarding_completed: true
         const profile = await DataService.upsertProfile({
           clerk_id: user.id,
           email: user.primaryEmailAddress?.emailAddress || null,
@@ -58,33 +71,58 @@ export default function OnboardingStep2Screen() {
           full_name: user.fullName || 'Player',
           avatar_url: user.imageUrl || null,
           is_age_verified: true,
+          selected_city_id: selectedCityId,
           onboarding_completed: true,
         });
 
-        // Save answers
-        await DataService.saveOnboardingAnswers(profile.id, {
-          age_range: selectedAge,
-          play_frequency: selectedFrequency,
-          preferred_timing: selectedTiming,
-          bio: bio.trim() || undefined,
-        });
+        // 2. Update Clerk unsafeMetadata immediately so InitialLayout knows onboarding is complete
+        if (user.update) {
+          try {
+            await user.update({
+              unsafeMetadata: {
+                ...(user.unsafeMetadata || {}),
+                onboarding_completed: true,
+              },
+            });
+          } catch (e) {
+            console.log('Error updating Clerk user metadata:', e);
+          }
+        }
 
-        // Save selected sports if available
+        // 3. Save answers
+        try {
+          await DataService.saveOnboardingAnswers(profile.id, {
+            age_range: selectedAge,
+            play_frequency: selectedFrequency,
+            preferred_timing: selectedTiming,
+            bio: bio.trim() || undefined,
+          });
+        } catch (ansErr) {
+          console.log('Warning saving onboarding answers:', ansErr);
+        }
+
+        // 4. Save selected sports
         if (selectedSports.length > 0) {
-          const userSports: UserSportSelection[] = selectedSports.map((s) => ({
-            sport_id: s.id,
-            skill_level: s.skillLevel,
-          }));
-          await DataService.saveUserSports(profile.id, userSports);
+          try {
+            const userSports: UserSportSelection[] = selectedSports.map((s) => ({
+              sport_id: s.id,
+              skill_level: s.skillLevel,
+            }));
+            await DataService.saveUserSports(profile.id, userSports);
+          } catch (sportErr) {
+            console.log('Warning saving user sports:', sportErr);
+          }
         }
 
         console.log(`User profile initialized for ${profile.full_name} in ${cityName}`);
       }
 
-      // Navigate into the main app tabs
+      // Mark completed in context so routing guard instantly allows entering tabs
+      markOnboardingCompleted();
       router.replace('/(tabs)');
     } catch (err: unknown) {
       console.log('Error saving onboarding data to Supabase:', err);
+      markOnboardingCompleted();
       router.replace('/(tabs)');
     } finally {
       setLoading(false);

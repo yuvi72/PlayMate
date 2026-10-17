@@ -63,7 +63,7 @@ export default function LoginScreen() {
         await clerk.setActive({ session: signIn.createdSessionId });
       }
       await signIn.finalize();
-      router.replace('/(tabs)');
+      // InitialLayout checks onboarding status and routes to /onboarding/step1 or /(tabs)
     } catch (err: unknown) {
       console.log('Direct login error:', err);
       const msg = (err as Error)?.message || 'Login failed';
@@ -87,7 +87,7 @@ export default function LoginScreen() {
 
       if (createdSessionId && setActive) {
         await setActive({ session: createdSessionId });
-        router.replace('/(tabs)');
+        // InitialLayout checks onboarding status and routes to /onboarding/step1 or /(tabs)
       }
     } catch (err: unknown) {
       console.log('Google Sign-In error:', err);
@@ -142,7 +142,7 @@ export default function LoginScreen() {
         await clerk.setActive({ session: signIn.createdSessionId });
       }
       await signIn.finalize();
-      router.replace('/(tabs)');
+      // InitialLayout checks onboarding status and routes to /onboarding/step1 or /(tabs)
     } catch (err: unknown) {
       console.log('Login error:', err);
       const clerkErr = err as { errors?: { code: string; message: string; longMessage?: string }[]; message?: string };
@@ -238,7 +238,7 @@ export default function LoginScreen() {
         await clerk.setActive({ session: signIn.createdSessionId });
       }
       await signIn.finalize();
-      router.replace('/(tabs)');
+      // InitialLayout checks onboarding status and routes to /onboarding/step1 or /(tabs)
     } catch (err: unknown) {
       console.log('Verify OTP error:', err);
       const clerkErr = err as { errors?: { message: string; longMessage?: string }[]; message?: string };

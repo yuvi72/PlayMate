@@ -87,7 +87,7 @@ export const LocationProvider: React.FC<{ children: React.ReactNode }> = ({ chil
           const p = places[0];
           district = p.district || undefined;
           subregion = p.subregion || undefined;
-          city = p.city || p.subregion || p.district || 'Delhi NCR';
+          city = p.city || p.subregion || p.district || '';
 
           const primaryName = p.name || p.street || p.subregion;
           const secondaryName = p.district || p.city;
@@ -100,6 +100,42 @@ export const LocationProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       } catch (geoErr) {
         console.warn('[Location] Reverse geocode error:', geoErr);
       }
+
+      // If city couldn't be determined or defaulted, use Google Geocoding API
+      const googleKey =
+        process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY ||
+        process.env.EXPO_PUBLIC_GOOGLE_MAP_API_KEY ||
+        process.env.GOOGLE_MAP_API_KEY;
+
+      if ((!city || city === 'Delhi NCR') && googleKey) {
+        try {
+          const gRes = await fetch(
+            `https://maps.googleapis.com/maps/api/geocode/json?latlng=${latitude},${longitude}&key=${googleKey}`
+          );
+          if (gRes.ok) {
+            const gData = await gRes.json();
+            if (gData.results && gData.results.length > 0) {
+              const best = gData.results[0];
+              name = best.formatted_address?.split(',').slice(0, 2).join(', ').trim() || name;
+              const localityComp = best.address_components?.find((c: any) =>
+                c.types?.includes('locality')
+              );
+              const adminComp = best.address_components?.find((c: any) =>
+                c.types?.includes('administrative_area_level_2')
+              );
+              if (localityComp?.long_name) {
+                city = localityComp.long_name;
+              } else if (adminComp?.long_name) {
+                city = adminComp.long_name;
+              }
+            }
+          }
+        } catch (gErr) {
+          console.warn('[Location] Google reverse geocode fallback error:', gErr);
+        }
+      }
+
+      if (!city) city = 'Delhi NCR';
 
       const updatedLocation: UserLocation = {
         name,

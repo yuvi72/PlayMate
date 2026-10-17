@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import {
   View,
   Text,
@@ -17,7 +17,7 @@ import {
   Keyboard,
 } from 'react-native';
 import { useRouter } from 'expo-router';
-import { useAuth, useSSO, useSignIn, useSignUp, useClerk } from '@clerk/expo';
+import { useSSO, useSignIn, useSignUp, useClerk } from '@clerk/expo';
 import * as WebBrowser from 'expo-web-browser';
 import * as AuthSession from 'expo-auth-session';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -40,7 +40,6 @@ const HERO_SPORTS = [
 export default function WelcomeAuthScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const { isSignedIn, isLoaded: isAuthLoaded } = useAuth();
   const { signIn } = useSignIn();
   const { signUp } = useSignUp();
   const { startSSOFlow } = useSSO();
@@ -61,11 +60,7 @@ export default function WelcomeAuthScreen() {
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (isAuthLoaded && isSignedIn) {
-      router.replace('/(tabs)');
-    }
-  }, [isAuthLoaded, isSignedIn, router]);
+  // Route guarding and onboarding checks are handled centrally in InitialLayout (_layout.tsx)
 
   const validateAge = () => {
     if (!isAgeVerified) {
@@ -93,7 +88,7 @@ export default function WelcomeAuthScreen() {
 
       if (createdSessionId && setActive) {
         await setActive({ session: createdSessionId });
-        router.replace('/(tabs)');
+        // InitialLayout checks onboarding and routes to /onboarding/step1 if registering
       }
     } catch (err: unknown) {
       console.log('Google Auth error:', err);
@@ -161,7 +156,6 @@ export default function WelcomeAuthScreen() {
           }
           await signIn.finalize();
           setAuthModalVisible(false);
-          router.replace('/(tabs)');
           return;
         } else {
           // Send OTP code
@@ -203,7 +197,6 @@ export default function WelcomeAuthScreen() {
           }
           await signUp.finalize();
           setAuthModalVisible(false);
-          router.replace('/(tabs)');
           return;
         } else {
           const { error: createError } = await signUp.create({
@@ -278,7 +271,6 @@ export default function WelcomeAuthScreen() {
         }
         await signIn.finalize();
         setAuthModalVisible(false);
-        router.replace('/(tabs)');
       } else {
         if (!signUp) return;
         const { error } =
@@ -297,7 +289,6 @@ export default function WelcomeAuthScreen() {
         }
         await signUp.finalize();
         setAuthModalVisible(false);
-        router.replace('/(tabs)');
       }
     } catch (err: unknown) {
       console.log('OTP verification error:', err);

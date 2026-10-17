@@ -190,6 +190,45 @@ export const DataService = {
   },
 
   /**
+   * Check if a user has completed the onboarding flow
+   */
+  async isOnboardingCompleted(
+    clerkId: string,
+    clerkUser?: {
+      unsafeMetadata?: Record<string, unknown>;
+      update?: (params: { unsafeMetadata: Record<string, unknown> }) => Promise<unknown>;
+    } | null
+  ): Promise<boolean> {
+    // 1. Fast path: check Clerk metadata if available
+    if (clerkUser?.unsafeMetadata?.onboarding_completed === true) {
+      return true;
+    }
+
+    // 2. Database path: check Supabase users table
+    try {
+      const profile = await this.getProfile(clerkId);
+      if (profile?.onboarding_completed) {
+        // Sync metadata back to Clerk cache if possible
+        if (clerkUser?.update && !clerkUser.unsafeMetadata?.onboarding_completed) {
+          clerkUser
+            .update({
+              unsafeMetadata: {
+                ...(clerkUser.unsafeMetadata || {}),
+                onboarding_completed: true,
+              },
+            })
+            .catch(() => {});
+        }
+        return true;
+      }
+      return false;
+    } catch (err) {
+      console.log('[DataService] Error checking onboarding status:', err);
+      return false;
+    }
+  },
+
+  /**
    * Create or update user profile
    */
   async upsertProfile(profile: Partial<UserProfile> & { clerk_id: string }): Promise<UserProfile> {
@@ -210,13 +249,25 @@ export const DataService = {
     await supabase.from('user_sports').delete().eq('user_id', userId);
 
     if (sports.length > 0) {
-      const records = sports.map((s) => ({
-        user_id: userId,
-        sport_id: s.sport_id,
-        skill_level: s.skill_level,
-      }));
-      const { error } = await supabase.from('user_sports').insert(records);
-      if (error) throw error;
+      // Map slugs to sports table UUIDs if needed
+      const allSports = await this.getSports().catch(() => []);
+      const sportMap = new Map(allSports.map((s) => [s.slug.toLowerCase(), s.id]));
+
+      const records = sports
+        .map((s) => {
+          const resolvedSportId = sportMap.get(s.sport_id.toLowerCase()) || s.sport_id;
+          return {
+            user_id: userId,
+            sport_id: resolvedSportId,
+            skill_level: s.skill_level,
+          };
+        })
+        .filter((r) => r.sport_id && r.sport_id.includes('-')); // Ensure valid UUID format
+
+      if (records.length > 0) {
+        const { error } = await supabase.from('user_sports').insert(records);
+        if (error) throw error;
+      }
     }
   },
 
@@ -224,10 +275,13 @@ export const DataService = {
    * Save onboarding questionnaire answers
    */
   async saveOnboardingAnswers(userId: string, answers: OnboardingAnswers): Promise<void> {
-    const { error } = await supabase.from('user_profile_answers').upsert({
-      user_id: userId,
-      ...answers,
-    });
+    const { error } = await supabase.from('user_profile_answers').upsert(
+      {
+        user_id: userId,
+        ...answers,
+      },
+      { onConflict: 'user_id' }
+    );
     if (error) throw error;
   },
 

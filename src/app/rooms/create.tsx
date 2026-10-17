@@ -4,11 +4,15 @@ import { useLocation } from '@/context/location-context';
 import { DataService } from '@/services/data.service';
 import { useUser } from '@clerk/expo';
 import { Ionicons } from '@expo/vector-icons';
+import DateTimePicker, {
+  DateTimePickerAndroid,
+} from '@react-native-community/datetimepicker';
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import {
   Alert,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   StatusBar,
   StyleSheet,
@@ -65,8 +69,98 @@ export default function CreateRoomScreen() {
     longitude: location.longitude,
   });
 
-  const [dateText, setDateText] = useState('Sat, 18 Oct');
-  const [timeText, setTimeText] = useState('6:30 AM');
+  const formatDate = (date: Date): string => {
+    return date.toLocaleDateString('en-US', {
+      weekday: 'short',
+      day: 'numeric',
+      month: 'short',
+    });
+  };
+
+  const formatTime = (date: Date): string => {
+    return date.toLocaleTimeString('en-US', {
+      hour: 'numeric',
+      minute: '2-digit',
+      hour12: true,
+    });
+  };
+
+  const [selectedDate, setSelectedDate] = useState<Date>(() => {
+    const d = new Date();
+    d.setDate(d.getDate() + 1);
+    return d;
+  });
+  const [selectedTime, setSelectedTime] = useState<Date>(() => {
+    const t = new Date();
+    t.setHours(7, 0, 0, 0);
+    return t;
+  });
+
+  const [dateText, setDateText] = useState(() => {
+    const d = new Date();
+    d.setDate(d.getDate() + 1);
+    return formatDate(d);
+  });
+  const [timeText, setTimeText] = useState(() => {
+    const t = new Date();
+    t.setHours(7, 0, 0, 0);
+    return formatTime(t);
+  });
+  const [showIosDatePicker, setShowIosDatePicker] = useState(false);
+  const [showIosTimePicker, setShowIosTimePicker] = useState(false);
+
+  const showDatePicker = () => {
+    if (Platform.OS === 'android') {
+      try {
+        DateTimePickerAndroid.open({
+          value: selectedDate,
+          mode: 'date',
+          display: 'calendar',
+          minimumDate: new Date(),
+          onValueChange: (_event, newDate) => {
+            if (newDate) {
+              setSelectedDate(newDate);
+              setDateText(formatDate(newDate));
+            }
+          },
+          onError: (err) => {
+            console.error('[DateTimePickerAndroid Date Error]:', err);
+          },
+        });
+      } catch (err) {
+        console.error('[showDatePicker Error]:', err);
+      }
+    } else {
+      setShowIosDatePicker(true);
+    }
+  };
+
+  const showTimePicker = () => {
+    if (Platform.OS === 'android') {
+      try {
+        DateTimePickerAndroid.open({
+          value: selectedTime,
+          mode: 'time',
+          display: 'clock',
+          is24Hour: false,
+          onValueChange: (_event, newTime) => {
+            if (newTime) {
+              setSelectedTime(newTime);
+              setTimeText(formatTime(newTime));
+            }
+          },
+          onError: (err) => {
+            console.error('[DateTimePickerAndroid Time Error]:', err);
+          },
+        });
+      } catch (err) {
+        console.error('[showTimePicker Error]:', err);
+      }
+    } else {
+      setShowIosTimePicker(true);
+    }
+  };
+
   const [playersNeeded, setPlayersNeeded] = useState(10);
   const [selectedSkill, setSelectedSkill] = useState<(typeof SKILL_LEVELS)[number]>('Intermediate');
   const [loading, setLoading] = useState(false);
@@ -241,32 +335,42 @@ export default function CreateRoomScreen() {
               : `Venues near ${location.city || location.name || 'your area'}.`}
           </Text>
 
-          {/* 4. DATE & TIME */}
+          {/* 4. DATE & TIME (CALENDAR & CLOCK PICKERS) */}
           <View style={styles.rowTwoCols}>
             <View style={{ flex: 1 }}>
               <Text style={styles.fieldLabel}>Date</Text>
-              <View style={styles.inputContainer}>
-                <TextInput
-                  style={styles.textInput}
-                  value={dateText}
-                  onChangeText={setDateText}
-                  placeholder="Sat, 18 Oct"
-                  placeholderTextColor="#94A3B8"
-                />
-              </View>
+              <TouchableOpacity
+                style={styles.pickerTriggerCard}
+                activeOpacity={0.75}
+                onPress={showDatePicker}
+              >
+                <View style={styles.pickerIconWrapper}>
+                  <Ionicons name="calendar-outline" size={20} color="#1E60F4" />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.pickerValueText}>{dateText}</Text>
+                  <Text style={styles.pickerSubText}>Select date</Text>
+                </View>
+                <Ionicons name="chevron-down" size={16} color="#94A3B8" />
+              </TouchableOpacity>
             </View>
 
             <View style={{ flex: 1 }}>
               <Text style={styles.fieldLabel}>Time</Text>
-              <View style={styles.inputContainer}>
-                <TextInput
-                  style={styles.textInput}
-                  value={timeText}
-                  onChangeText={setTimeText}
-                  placeholder="6:30 AM"
-                  placeholderTextColor="#94A3B8"
-                />
-              </View>
+              <TouchableOpacity
+                style={styles.pickerTriggerCard}
+                activeOpacity={0.75}
+                onPress={showTimePicker}
+              >
+                <View style={styles.pickerIconWrapper}>
+                  <Ionicons name="time-outline" size={20} color="#1E60F4" />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.pickerValueText}>{timeText}</Text>
+                  <Text style={styles.pickerSubText}>Select time</Text>
+                </View>
+                <Ionicons name="chevron-down" size={16} color="#94A3B8" />
+              </TouchableOpacity>
             </View>
           </View>
 
@@ -350,6 +454,62 @@ export default function CreateRoomScreen() {
         showCurrentLocationOption={true}
         allowCustomEntry={true}
       />
+
+      {/* iOS Date Picker Modal */}
+      {Platform.OS === 'ios' && showIosDatePicker && (
+        <Modal transparent animationType="fade" visible={showIosDatePicker}>
+          <View style={styles.iosModalBackdrop}>
+            <View style={styles.iosPickerModal}>
+              <View style={styles.iosPickerHeader}>
+                <Text style={styles.iosPickerTitle}>Select Date</Text>
+                <TouchableOpacity onPress={() => setShowIosDatePicker(false)}>
+                  <Text style={styles.iosPickerDone}>Done</Text>
+                </TouchableOpacity>
+              </View>
+              <DateTimePicker
+                value={selectedDate}
+                mode="date"
+                display="inline"
+                minimumDate={new Date()}
+                onChange={(event, date) => {
+                  if (date) {
+                    setSelectedDate(date);
+                    setDateText(formatDate(date));
+                  }
+                }}
+              />
+            </View>
+          </View>
+        </Modal>
+      )}
+
+      {/* iOS Time Picker Modal */}
+      {Platform.OS === 'ios' && showIosTimePicker && (
+        <Modal transparent animationType="fade" visible={showIosTimePicker}>
+          <View style={styles.iosModalBackdrop}>
+            <View style={styles.iosPickerModal}>
+              <View style={styles.iosPickerHeader}>
+                <Text style={styles.iosPickerTitle}>Select Time</Text>
+                <TouchableOpacity onPress={() => setShowIosTimePicker(false)}>
+                  <Text style={styles.iosPickerDone}>Done</Text>
+                </TouchableOpacity>
+              </View>
+              <DateTimePicker
+                value={selectedTime}
+                mode="time"
+                display="spinner"
+                is24Hour={false}
+                onChange={(event, time) => {
+                  if (time) {
+                    setSelectedTime(time);
+                    setTimeText(formatTime(time));
+                  }
+                }}
+              />
+            </View>
+          </View>
+        </Modal>
+      )}
     </View>
   );
 }
@@ -577,6 +737,66 @@ const styles = StyleSheet.create({
   },
   venueChangeText: {
     fontSize: 12,
+    fontWeight: '700',
+    color: '#1E60F4',
+  },
+  pickerTriggerCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1.5,
+    borderColor: '#E2E8F0',
+    borderRadius: 16,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    backgroundColor: '#FFFFFF',
+    minHeight: 56,
+    gap: 10,
+  },
+  pickerIconWrapper: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: '#EFF6FF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pickerValueText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#0F172A',
+  },
+  pickerSubText: {
+    fontSize: 11,
+    color: '#64748B',
+    marginTop: 2,
+  },
+  iosModalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.4)',
+    justifyContent: 'flex-end',
+  },
+  iosPickerModal: {
+    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    paddingBottom: 32,
+    paddingHorizontal: 16,
+  },
+  iosPickerHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F1F5F9',
+  },
+  iosPickerTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: '#0F172A',
+  },
+  iosPickerDone: {
+    fontSize: 16,
     fontWeight: '700',
     color: '#1E60F4',
   },

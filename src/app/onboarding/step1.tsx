@@ -8,10 +8,11 @@ import {
   ScrollView,
   StatusBar,
   Modal,
-
+  Alert,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useClerk } from '@clerk/expo';
 import { Ionicons } from '@expo/vector-icons';
 import { SportIcon } from '@/components/ui/sport-icon';
 
@@ -37,6 +38,7 @@ const INITIAL_SPORTS: SportItem[] = [
 export default function OnboardingStep1Screen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { signOut } = useClerk();
   const { location } = useLocation();
 
   const detectedCity = useMemo(() => {
@@ -98,7 +100,30 @@ export default function OnboardingStep1Screen() {
     setActiveSportForSkill(null);
   };
 
+  const handleBack = () => {
+    if (router.canGoBack()) {
+      router.back();
+    } else {
+      Alert.alert(
+        'Exit Setup?',
+        'Do you want to sign out and complete your profile later?',
+        [
+          { text: 'Keep Going', style: 'cancel' },
+          {
+            text: 'Sign Out',
+            style: 'destructive',
+            onPress: async () => {
+              await signOut();
+              router.replace('/(auth)/welcome');
+            },
+          },
+        ]
+      );
+    }
+  };
+
   const handleNext = () => {
+    console.log('[OnboardingStep1] handleNext pressed! selectedCity:', selectedCity, 'sports:', selectedSportIds);
     // Navigate to step 2 with state passed via params
     const selectedSportsData = sports
       .filter((s) => selectedSportIds.includes(s.id))
@@ -126,7 +151,7 @@ export default function OnboardingStep1Screen() {
       <View style={styles.header}>
         <TouchableOpacity
           style={styles.backButton}
-          onPress={() => router.back()}
+          onPress={handleBack}
           hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
         >
           <Ionicons name="chevron-back" size={24} color="#0F172A" />

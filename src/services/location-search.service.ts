@@ -30,6 +30,56 @@ export function calculateDistanceKm(
 }
 
 export const POPULAR_SPORTS_VENUES: LocationSuggestion[] = [
+  // Hisar, Haryana
+  {
+    id: 'venue-mahavir-stadium-hisar',
+    title: 'Mahavir Stadium',
+    subtitle: 'Behind Madhuban Park, Prem Nagar, Hisar, Haryana',
+    latitude: 29.1502,
+    longitude: 75.7175,
+    isVenue: true,
+  },
+  {
+    id: 'venue-giri-centre-hisar',
+    title: 'Giri Centre Sports Complex',
+    subtitle: 'CCS HAU Campus, Hisar, Haryana',
+    latitude: 29.1485,
+    longitude: 75.7065,
+    isVenue: true,
+  },
+  {
+    id: 'venue-vidyut-nagar-badminton',
+    title: 'Badminton Hall Vidyut Nagar',
+    subtitle: 'Shanti Vihar Colony, Vidyut Nagar, Hisar, Haryana',
+    latitude: 29.1358,
+    longitude: 75.7515,
+    isVenue: true,
+  },
+  {
+    id: 'venue-sophia-cricket-academy',
+    title: 'Sophia Cricket Academy',
+    subtitle: 'Kaimri-Mangali Rd, near The Aryan School, Hisar, Haryana',
+    latitude: 29.1053,
+    longitude: 75.7205,
+    isVenue: true,
+  },
+  {
+    id: 'venue-shuttle-masters-hisar',
+    title: 'Shuttle Masters Badminton Academy',
+    subtitle: 'Dabra Chowk Rd, Aarcity Hisar, Haryana',
+    latitude: 29.1227,
+    longitude: 75.7445,
+    isVenue: true,
+  },
+  {
+    id: 'venue-sector-14-hisar',
+    title: 'Sector 14 Sports Ground',
+    subtitle: 'Sector 14, Hisar, Haryana',
+    latitude: 29.1550,
+    longitude: 75.7350,
+    isVenue: true,
+  },
+
   // Delhi NCR
   {
     id: 'venue-siri-fort',
@@ -209,9 +259,216 @@ export const POPULAR_SPORTS_VENUES: LocationSuggestion[] = [
   },
 ];
 
+function getGoogleApiKey(): string {
+  return (
+    process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY ||
+    process.env.EXPO_PUBLIC_GOOGLE_MAP_API_KEY ||
+    process.env.GOOGLE_MAP_API_KEY ||
+    ''
+  );
+}
+
+interface GooglePlaceLocation {
+  latitude: number;
+  longitude: number;
+}
+
+interface GooglePlaceItem {
+  id: string;
+  types?: string[];
+  formattedAddress?: string;
+  location?: GooglePlaceLocation;
+  displayName?: {
+    text?: string;
+    languageCode?: string;
+  };
+}
+
+function isSportsPlace(types: string[] = [], name = ''): boolean {
+  const sportsTypes = [
+    'sports_complex',
+    'stadium',
+    'sports_activity_location',
+    'playground',
+    'athletic_field',
+    'swimming_pool',
+    'gym',
+    'sports_club',
+    'sports_coaching',
+    'sports_school',
+  ];
+  if (types.some((t) => sportsTypes.includes(t))) return true;
+
+  const n = name.toLowerCase();
+  return (
+    n.includes('stadium') ||
+    n.includes('ground') ||
+    n.includes('turf') ||
+    n.includes('arena') ||
+    n.includes('sports') ||
+    n.includes('club') ||
+    n.includes('academy') ||
+    n.includes('complex') ||
+    n.includes('court') ||
+    n.includes('field') ||
+    n.includes('pool') ||
+    n.includes('badminton') ||
+    n.includes('cricket') ||
+    n.includes('football')
+  );
+}
+
 export class LocationSearchService {
   /**
-   * Search places using Photon OpenStreetMap API with local fallback
+   * Search nearby sports venues using Google Places API (New)
+   */
+  static async searchNearbyVenues(
+    userLat: number,
+    userLng: number,
+    radiusMeters = 25000
+  ): Promise<LocationSuggestion[]> {
+    const apiKey = getGoogleApiKey();
+    if (!apiKey) {
+      console.log('[LocationSearch] No Google Maps API key found in env');
+      return [];
+    }
+
+    try {
+      const res = await fetch('https://places.googleapis.com/v1/places:searchNearby', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Goog-Api-Key': apiKey,
+          'X-Goog-FieldMask':
+            'places.id,places.displayName,places.formattedAddress,places.location,places.types',
+        },
+        body: JSON.stringify({
+          includedTypes: [
+            'sports_complex',
+            'stadium',
+            'sports_activity_location',
+            'playground',
+            'athletic_field',
+            'sports_club',
+            'fitness_center',
+            'swimming_pool',
+          ],
+          maxResultCount: 15,
+          locationRestriction: {
+            circle: {
+              center: { latitude: userLat, longitude: userLng },
+              radius: radiusMeters,
+            },
+          },
+        }),
+      });
+
+      if (!res.ok) {
+        console.log('[LocationSearch] Google Places searchNearby error status:', res.status);
+        return [];
+      }
+
+      const data: { places?: GooglePlaceItem[] } = await res.json();
+      if (!data.places || !Array.isArray(data.places)) return [];
+
+      console.log('[LocationSearch] Google Places found', data.places.length, 'nearby venues');
+
+      return data.places
+        .filter((p) => p.location?.latitude && p.location?.longitude)
+        .map((p) => {
+          const lat = p.location!.latitude;
+          const lon = p.location!.longitude;
+          const title = p.displayName?.text || 'Sports Venue';
+          return {
+            id: `google-${p.id}`,
+            title,
+            subtitle: p.formattedAddress || 'Nearby Venue',
+            latitude: lat,
+            longitude: lon,
+            isVenue: true,
+            distanceKm: calculateDistanceKm(userLat, userLng, lat, lon),
+          };
+        })
+        .sort((a, b) => (a.distanceKm ?? 9999) - (b.distanceKm ?? 9999));
+    } catch (err) {
+      console.log('[LocationSearch] Google Places searchNearby exception:', err);
+      return [];
+    }
+  }
+
+  /**
+   * Search places by query text using Google Places API (New)
+   */
+  static async searchText(
+    query: string,
+    userLat?: number,
+    userLng?: number
+  ): Promise<LocationSuggestion[]> {
+    const apiKey = getGoogleApiKey();
+    if (!apiKey) return [];
+
+    try {
+      const body: Record<string, any> = {
+        textQuery: query,
+        pageSize: 10,
+      };
+
+      if (userLat !== undefined && userLng !== undefined) {
+        body.locationBias = {
+          circle: {
+            center: { latitude: userLat, longitude: userLng },
+            radius: 50000.0,
+          },
+        };
+      }
+
+      const res = await fetch('https://places.googleapis.com/v1/places:searchText', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Goog-Api-Key': apiKey,
+          'X-Goog-FieldMask':
+            'places.id,places.displayName,places.formattedAddress,places.location,places.types',
+        },
+        body: JSON.stringify(body),
+      });
+
+      if (!res.ok) {
+        console.log('[LocationSearch] Google Places searchText error status:', res.status);
+        return [];
+      }
+
+      const data: { places?: GooglePlaceItem[] } = await res.json();
+      if (!data.places || !Array.isArray(data.places)) return [];
+
+      return data.places
+        .filter((p) => p.location?.latitude && p.location?.longitude)
+        .map((p) => {
+          const lat = p.location!.latitude;
+          const lon = p.location!.longitude;
+          const title = p.displayName?.text || query;
+          const isVenue = isSportsPlace(p.types, title);
+          return {
+            id: `google-${p.id}`,
+            title,
+            subtitle: p.formattedAddress || 'Location',
+            latitude: lat,
+            longitude: lon,
+            isVenue,
+            distanceKm:
+              userLat !== undefined && userLng !== undefined
+                ? calculateDistanceKm(userLat, userLng, lat, lon)
+                : undefined,
+          };
+        });
+    } catch (err) {
+      console.log('[LocationSearch] Google Places searchText exception:', err);
+      return [];
+    }
+  }
+
+  /**
+   * Search places using Google Places API with local fallback
    */
   static async searchPlaces(
     query: string,
@@ -220,9 +477,14 @@ export class LocationSearchService {
   ): Promise<LocationSuggestion[]> {
     const trimmed = query.trim();
 
-    // 1. If empty query, return popular venues sorted by distance if user coordinates provided
+    // 1. If empty query, dynamically fetch nearby sports venues via Google Places
     if (!trimmed) {
       if (userLat !== undefined && userLng !== undefined) {
+        const nearby = await LocationSearchService.searchNearbyVenues(userLat, userLng);
+        if (nearby.length > 0) {
+          return nearby;
+        }
+
         return POPULAR_SPORTS_VENUES.map((v) => ({
           ...v,
           distanceKm: calculateDistanceKm(userLat, userLng, v.latitude, v.longitude),
@@ -244,74 +506,13 @@ export class LocationSearchService {
           : undefined,
     }));
 
-    // 2. Query Photon autocomplete API
-    const apiResults: LocationSuggestion[] = [];
-    try {
-      let url = `https://photon.komoot.io/api/?q=${encodeURIComponent(trimmed)}&limit=8`;
-      if (userLat !== undefined && userLng !== undefined) {
-        url += `&lat=${userLat}&lon=${userLng}`;
-      }
-
-      const res = await fetch(url, { headers: { Accept: 'application/json' } });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.features && Array.isArray(data.features)) {
-          for (let i = 0; i < data.features.length; i++) {
-            const f = data.features[i];
-            const p = f.properties || {};
-            const coords = f.geometry?.coordinates; // [lng, lat]
-            if (!coords || coords.length < 2) continue;
-
-            const lon = coords[0];
-            const lat = coords[1];
-
-            const name = p.name || p.street || trimmed;
-            const subtitleParts = [
-              p.street,
-              p.district,
-              p.city,
-              p.state,
-              p.country,
-            ].filter(Boolean);
-
-            // Deduplicate if subtitle begins with name
-            const subtitle = subtitleParts
-              .filter((part) => part && part.toLowerCase() !== name.toLowerCase())
-              .slice(0, 3)
-              .join(', ');
-
-            const isSports =
-              p.osm_value === 'sports' ||
-              p.osm_value === 'pitch' ||
-              p.osm_value === 'stadium' ||
-              p.osm_key === 'sport' ||
-              name.toLowerCase().includes('stadium') ||
-              name.toLowerCase().includes('ground') ||
-              name.toLowerCase().includes('turf') ||
-              name.toLowerCase().includes('arena') ||
-              name.toLowerCase().includes('sports') ||
-              name.toLowerCase().includes('club');
-
-            apiResults.push({
-              id: `photon-${p.osm_id || i}`,
-              title: name,
-              subtitle: subtitle || p.country || 'Location',
-              latitude: lat,
-              longitude: lon,
-              isVenue: isSports,
-              distanceKm:
-                userLat !== undefined && userLng !== undefined
-                  ? calculateDistanceKm(userLat, userLng, lat, lon)
-                  : undefined,
-            });
-          }
-        }
-      }
-    } catch (apiErr) {
-      console.log('[LocationSearch] Photon API error, using geocode fallback:', apiErr);
+    // 2. Query Google Places API (New)
+    let apiResults: LocationSuggestion[] = [];
+    if (getGoogleApiKey()) {
+      apiResults = await LocationSearchService.searchText(trimmed, userLat, userLng);
     }
 
-    // 3. Fallback: If Photon had no results, use Expo Location geocodeAsync
+    // 3. Fallback: If no results found from Google, use Expo Location geocodeAsync
     if (apiResults.length === 0 && matchedCurated.length === 0) {
       try {
         const geoResults = await Location.geocodeAsync(trimmed);
@@ -337,10 +538,10 @@ export class LocationSearchService {
       }
     }
 
-    // 4. Combine curated + API results, deduplicate by proximity
-    const combined: LocationSuggestion[] = [...matchedCurated];
+    // 4. Combine API results + curated results, with live API results first
+    const combined: LocationSuggestion[] = [...apiResults];
 
-    for (const item of apiResults) {
+    for (const item of matchedCurated) {
       const alreadyExists = combined.some(
         (c) =>
           c.title.toLowerCase() === item.title.toLowerCase() ||
@@ -352,7 +553,7 @@ export class LocationSearchService {
       }
     }
 
-    // Sort: items matching sports venues or nearer first
+    // Sort: sports venues first, then by distance
     combined.sort((a, b) => {
       if (a.isVenue && !b.isVenue) return -1;
       if (!a.isVenue && b.isVenue) return 1;

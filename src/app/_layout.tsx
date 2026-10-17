@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { ClerkProvider, useAuth } from '@clerk/expo';
+import { ClerkProvider, useAuth, useUser } from '@clerk/expo';
 import { tokenCache } from '@clerk/expo/token-cache';
 import { DarkTheme, DefaultTheme, ThemeProvider, Stack, useRouter, useSegments } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
@@ -7,8 +7,8 @@ import * as SplashScreen from 'expo-splash-screen';
 import { useColorScheme, View, ActivityIndicator } from 'react-native';
 
 import { AnimatedSplashOverlay } from '@/components/animated-icon';
-
 import { LocationProvider } from '@/context/location-context';
+import { OnboardingProvider, useOnboarding } from '@/context/onboarding-context';
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -21,27 +21,73 @@ if (!publishableKey) {
 SplashScreen.preventAutoHideAsync();
 
 function InitialLayout() {
-  const { isLoaded, isSignedIn } = useAuth();
+  const { isLoaded: isAuthLoaded, isSignedIn } = useAuth();
+  const { isLoaded: isUserLoaded } = useUser();
   const segments = useSegments();
   const router = useRouter();
 
+  const { onboardingCompleted, isChecking } = useOnboarding();
+
+  // Route guarding based on authentication and onboarding status
   useEffect(() => {
-    if (!isLoaded) return;
+    if (!isAuthLoaded || !isUserLoaded) return;
 
-    const inAuthGroup = segments[0] === '(auth)';
+    const currentSegment = segments[0];
+    const isAtRoot = !currentSegment;
+    const inAuthGroup = currentSegment === '(auth)';
+    const inOnboardingGroup = currentSegment === 'onboarding';
 
-    if (!isSignedIn && !inAuthGroup) {
-      // Unauthenticated users cannot enter the app -> redirect to auth
-      router.replace('/(auth)/welcome');
-    } else if (isSignedIn && inAuthGroup) {
-      // Once logged in, users cannot visit login screens -> redirect to main app
-      router.replace('/(tabs)');
+    // 1. Unauthenticated users must be in (auth)
+    if (!isSignedIn) {
+      if (!inAuthGroup) {
+        router.replace('/(auth)/welcome');
+      }
+      return;
     }
-  }, [isSignedIn, isLoaded, segments, router]);
 
-  if (!isLoaded) {
+    // 2. While checking onboarding status for an authenticated user, wait
+    if (onboardingCompleted === null || isChecking) {
+      return;
+    }
+
+    // 3. Authenticated user who has NOT completed onboarding
+    if (!onboardingCompleted) {
+      if (!inOnboardingGroup) {
+        router.replace('/onboarding/step1');
+      }
+      return;
+    }
+
+    // 4. Authenticated user who HAS completed onboarding
+    if (onboardingCompleted) {
+      if (inAuthGroup || inOnboardingGroup || isAtRoot) {
+        router.replace('/(tabs)');
+      }
+    }
+  }, [
+    isSignedIn,
+    isAuthLoaded,
+    isUserLoaded,
+    onboardingCompleted,
+    isChecking,
+    segments,
+    router,
+  ]);
+
+  if (
+    !isAuthLoaded ||
+    !isUserLoaded ||
+    (isSignedIn && (onboardingCompleted === null || isChecking))
+  ) {
     return (
-      <View style={{ flex: 1, backgroundColor: '#1E60F4', alignItems: 'center', justifyContent: 'center' }}>
+      <View
+        style={{
+          flex: 1,
+          backgroundColor: '#1E60F4',
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
         <ActivityIndicator size="large" color="#FFFFFF" />
       </View>
     );
@@ -64,12 +110,14 @@ export default function RootLayout() {
 
   return (
     <ClerkProvider publishableKey={publishableKey} tokenCache={tokenCache}>
-      <LocationProvider>
-        <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
-          <AnimatedSplashOverlay />
-          <InitialLayout />
-        </ThemeProvider>
-      </LocationProvider>
+      <OnboardingProvider>
+        <LocationProvider>
+          <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
+            <AnimatedSplashOverlay />
+            <InitialLayout />
+          </ThemeProvider>
+        </LocationProvider>
+      </OnboardingProvider>
     </ClerkProvider>
   );
 }
