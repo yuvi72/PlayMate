@@ -45,7 +45,7 @@ export default function ProfileTabScreen() {
 
       setStats(userStats);
       setSports(userSports);
-      setUserGames(games);
+      setUserGames(games.filter((g) => !g.completed && g.status !== 'completed'));
     } catch (err) {
       console.log('Error loading profile data:', err);
     } finally {

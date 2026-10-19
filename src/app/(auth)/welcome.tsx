@@ -12,17 +12,17 @@ import {
   Alert,
   Dimensions,
   Platform,
-  KeyboardAvoidingView,
-  TouchableWithoutFeedback,
   Keyboard,
+  KeyboardAvoidingView,
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useSSO, useSignIn, useSignUp, useClerk } from '@clerk/expo';
 import * as WebBrowser from 'expo-web-browser';
 import * as AuthSession from 'expo-auth-session';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Ionicons, FontAwesome, MaterialCommunityIcons } from '@expo/vector-icons';
+import { Ionicons, FontAwesome } from '@expo/vector-icons';
 import { SportIcon } from '@/components/ui/sport-icon';
+import { useOnboarding } from '@/context/onboarding-context';
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -44,23 +44,22 @@ export default function WelcomeAuthScreen() {
   const { signUp } = useSignUp();
   const { startSSOFlow } = useSSO();
   const clerk = useClerk();
+  const { refreshStatus } = useOnboarding();
 
   const [isAgeVerified, setIsAgeVerified] = useState(true);
 
   // Auth Modal State
   const [authModalVisible, setAuthModalVisible] = useState(false);
-  const [authAction, setAuthAction] = useState<'sign_in' | 'sign_up'>('sign_in');
+  const [authAction, setAuthAction] = useState<'sign_in' | 'sign_up'>('sign_up');
   const [authMethod, setAuthMethod] = useState<'password' | 'code'>('password');
-  const [authMode, setAuthMode] = useState<'phone' | 'email'>('email');
   const [authStep, setAuthStep] = useState<'input' | 'otp'>('input');
 
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [otpCode, setOtpCode] = useState('');
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-
-  // Route guarding and onboarding checks are handled centrally in InitialLayout (_layout.tsx)
 
   const validateAge = () => {
     if (!isAgeVerified) {
@@ -88,7 +87,12 @@ export default function WelcomeAuthScreen() {
 
       if (createdSessionId && setActive) {
         await setActive({ session: createdSessionId });
-        // InitialLayout checks onboarding and routes to /onboarding/step1 if registering
+        const completed = await refreshStatus();
+        if (completed) {
+          router.replace('/(tabs)');
+        } else {
+          router.replace('/onboarding/step1');
+        }
       }
     } catch (err: unknown) {
       console.log('Google Auth error:', err);
@@ -102,28 +106,32 @@ export default function WelcomeAuthScreen() {
     }
   };
 
-  // Open modal for Sign Up
-  const openSignUpModal = (mode: 'phone' | 'email') => {
+  // Open modal for Sign Up or Log In
+  const openAuthModal = (action: 'sign_up' | 'sign_in') => {
     if (!validateAge()) return;
-    setAuthAction('sign_up');
-    setAuthMode(mode);
+    setAuthAction(action);
     setAuthStep('input');
+    setAuthMethod(action === 'sign_up' ? 'password' : 'password');
     setErrorMessage(null);
+    setOtpCode('');
     setAuthModalVisible(true);
   };
 
-  // Handle Form Submission
+  // Handle Form Submission (Step 1)
   const handleSubmitInput = async () => {
-    if (!identifier.trim()) {
-      setErrorMessage(authMode === 'phone' ? 'Please enter your phone number' : 'Please enter your email');
+    const trimmedEmail = identifier.trim().toLowerCase();
+    if (!trimmedEmail) {
+      setErrorMessage('Please enter your email address');
+      return;
+    }
+    // Basic email format check
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setErrorMessage('Please enter a valid email address');
       return;
     }
 
     setLoading(true);
     setErrorMessage(null);
-
-    const formattedPhone = identifier.startsWith('+') ? identifier.trim() : `+91${identifier.trim()}`;
-    const targetIdentifier = authMode === 'phone' ? formattedPhone : identifier.trim();
 
     try {
       if (authAction === 'sign_in') {
@@ -141,7 +149,7 @@ export default function WelcomeAuthScreen() {
           }
 
           const { error } = await signIn.password({
-            identifier: targetIdentifier,
+            identifier: trimmedEmail,
             password: password,
           });
 
@@ -154,18 +162,21 @@ export default function WelcomeAuthScreen() {
           if (signIn.createdSessionId && clerk.setActive) {
             await clerk.setActive({ session: signIn.createdSessionId });
           }
-          await signIn.finalize();
+
           setAuthModalVisible(false);
+          const completed = await refreshStatus();
+          if (completed) {
+            router.replace('/(tabs)');
+          } else {
+            router.replace('/onboarding/step1');
+          }
           return;
         } else {
-          // Send OTP code
-          const { error } =
-            authMode === 'phone'
-              ? await signIn.phoneCode.sendCode({ phoneNumber: targetIdentifier })
-              : await signIn.emailCode.sendCode({ emailAddress: targetIdentifier });
+          // Send OTP code for Login
+          const { error } = await signIn.emailCode.sendCode({ emailAddress: trimmedEmail });
 
           if (error) {
-            setErrorMessage(error.longMessage || error.message || 'Failed to send OTP code');
+            setErrorMessage(error.longMessage || error.message || 'Failed to send verification code');
             setLoading(false);
             return;
           }
@@ -180,49 +191,38 @@ export default function WelcomeAuthScreen() {
           return;
         }
 
-        if (authMethod === 'password' && password) {
-          const { error } = await signUp.password({
-            ...(authMode === 'phone' ? { phoneNumber: targetIdentifier } : { emailAddress: targetIdentifier }),
-            password,
-          });
-
-          if (error) {
-            setErrorMessage(error.longMessage || error.message || 'Sign up failed');
-            setLoading(false);
-            return;
-          }
-
-          if (signUp.createdSessionId && clerk.setActive) {
-            await clerk.setActive({ session: signUp.createdSessionId });
-          }
-          await signUp.finalize();
-          setAuthModalVisible(false);
+        if (!password) {
+          setErrorMessage('Please create a password for your account (minimum 8 characters)');
+          setLoading(false);
           return;
-        } else {
-          const { error: createError } = await signUp.create({
-            ...(authMode === 'phone' ? { phoneNumber: targetIdentifier } : { emailAddress: targetIdentifier }),
-            ...(password ? { password } : {}),
-          });
-
-          if (createError) {
-            setErrorMessage(createError.longMessage || createError.message || 'Could not start sign up');
-            setLoading(false);
-            return;
-          }
-
-          const { error: sendError } =
-            authMode === 'phone'
-              ? await signUp.verifications.sendPhoneCode()
-              : await signUp.verifications.sendEmailCode();
-
-          if (sendError) {
-            setErrorMessage(sendError.longMessage || sendError.message || 'Failed to send verification code');
-            setLoading(false);
-            return;
-          }
-
-          setAuthStep('otp');
         }
+
+        // Initialize sign up with email and password
+        const { error: createError } = await signUp.create({
+          emailAddress: trimmedEmail,
+          password: password,
+        });
+
+        if (createError) {
+          const code = (createError as { code?: string })?.code;
+          if (code === 'form_identifier_exists') {
+            setErrorMessage('An account with this email already exists. Please switch to Log In.');
+          } else {
+            setErrorMessage(createError.longMessage || createError.message || 'Could not start sign up');
+          }
+          setLoading(false);
+          return;
+        }
+
+        // Send OTP verification code to email
+        const { error: sendError } = await signUp.verifications.sendEmailCode();
+        if (sendError) {
+          setErrorMessage(sendError.longMessage || sendError.message || 'Failed to send verification code');
+          setLoading(false);
+          return;
+        }
+
+        setAuthStep('otp');
       }
     } catch (err: unknown) {
       console.log('Auth submit error:', err);
@@ -231,9 +231,9 @@ export default function WelcomeAuthScreen() {
       const msg = clerkErr?.errors?.[0]?.longMessage || clerkErr?.errors?.[0]?.message || (err as Error)?.message || 'Authentication error';
 
       if (code === 'form_identifier_exists') {
-        setErrorMessage('This account already exists. Please switch to the Log In tab above or use the dedicated login page.');
+        setErrorMessage('This account already exists. Please switch to the Log In tab above.');
       } else if (code === 'form_identifier_not_found') {
-        setErrorMessage("We couldn't find an account with this identifier. Please switch to the Sign Up tab.");
+        setErrorMessage("We couldn't find an account with this email. Please switch to Sign Up.");
       } else {
         setErrorMessage(msg);
       }
@@ -242,9 +242,9 @@ export default function WelcomeAuthScreen() {
     }
   };
 
-  // Handle OTP Code Verification
+  // Handle OTP Code Verification (Step 2)
   const handleVerifyOtp = async () => {
-    if (!otpCode || otpCode.length < 4) {
+    if (!otpCode || otpCode.trim().length < 4) {
       setErrorMessage('Please enter the verification code');
       return;
     }
@@ -255,13 +255,10 @@ export default function WelcomeAuthScreen() {
     try {
       if (authAction === 'sign_in') {
         if (!signIn) return;
-        const { error } =
-          authMode === 'phone'
-            ? await signIn.phoneCode.verifyCode({ code: otpCode.trim() })
-            : await signIn.emailCode.verifyCode({ code: otpCode.trim() });
+        const { error } = await signIn.emailCode.verifyCode({ code: otpCode.trim() });
 
         if (error) {
-          setErrorMessage(error.longMessage || error.message || 'Invalid code');
+          setErrorMessage(error.longMessage || error.message || 'Invalid code. Please try again.');
           setLoading(false);
           return;
         }
@@ -269,26 +266,50 @@ export default function WelcomeAuthScreen() {
         if (signIn.createdSessionId && clerk.setActive) {
           await clerk.setActive({ session: signIn.createdSessionId });
         }
-        await signIn.finalize();
-        setAuthModalVisible(false);
-      } else {
-        if (!signUp) return;
-        const { error } =
-          authMode === 'phone'
-            ? await signUp.verifications.verifyPhoneCode({ code: otpCode.trim() })
-            : await signUp.verifications.verifyEmailCode({ code: otpCode.trim() });
 
+        setAuthModalVisible(false);
+        const completed = await refreshStatus();
+        if (completed) {
+          router.replace('/(tabs)');
+        } else {
+          router.replace('/onboarding/step1');
+        }
+      } else {
+        // SIGN UP VERIFICATION
+        if (!signUp) return;
+
+        const { error } = await signUp.verifications.verifyEmailCode({ code: otpCode.trim() });
         if (error) {
-          setErrorMessage(error.longMessage || error.message || 'Invalid code');
+          setErrorMessage(error.longMessage || error.message || 'Invalid code. Please try again.');
           setLoading(false);
           return;
         }
 
-        if (signUp.createdSessionId && clerk.setActive) {
-          await clerk.setActive({ session: signUp.createdSessionId });
+        let sessionId = signUp.createdSessionId;
+
+        if (sessionId && clerk.setActive) {
+          await clerk.setActive({ session: sessionId });
+        } else if (signUp.finalize) {
+          const { error: finalizeErr } = await signUp.finalize();
+          if (finalizeErr) {
+            console.warn('[SignUp] finalize warning:', finalizeErr);
+            if (finalizeErr.longMessage || finalizeErr.message) {
+              setErrorMessage(finalizeErr.longMessage || finalizeErr.message || 'Could not complete sign up');
+              setLoading(false);
+              return;
+            }
+          }
         }
-        await signUp.finalize();
+
         setAuthModalVisible(false);
+
+        // Proactively refresh onboarding status and navigate directly to step 1
+        try {
+          await refreshStatus();
+        } catch (e) {
+          console.log('[SignUp] refreshStatus non-fatal:', e);
+        }
+        router.replace('/onboarding/step1');
       }
     } catch (err: unknown) {
       console.log('OTP verification error:', err);
@@ -350,14 +371,14 @@ export default function WelcomeAuthScreen() {
 
           {/* Action Buttons */}
           <View style={styles.actionsContainer}>
-            {/* Phone Button */}
+            {/* Primary: Continue with Email */}
             <TouchableOpacity
-              style={styles.phoneButton}
+              style={styles.primaryActionButton}
               activeOpacity={0.85}
-              onPress={() => openSignUpModal('phone')}
+              onPress={() => openAuthModal('sign_up')}
             >
-              <MaterialCommunityIcons name="cellphone" size={22} color="#FFFFFF" style={styles.btnIcon} />
-              <Text style={styles.phoneButtonText}>Continue with phone number</Text>
+              <Ionicons name="mail" size={20} color="#FFFFFF" style={styles.btnIcon} />
+              <Text style={styles.primaryActionButtonText}>Continue with Email</Text>
             </TouchableOpacity>
 
             {/* Google Button */}
@@ -377,20 +398,11 @@ export default function WelcomeAuthScreen() {
               )}
             </TouchableOpacity>
 
-            {/* Email Link */}
-            <TouchableOpacity
-              style={styles.emailButton}
-              activeOpacity={0.7}
-              onPress={() => openSignUpModal('email')}
-            >
-              <Text style={styles.emailButtonText}>Use email instead</Text>
-            </TouchableOpacity>
-
             {/* Dedicated Log In Button */}
             <View style={styles.loginRow}>
               <Text style={styles.loginPromptText}>Already have an account? </Text>
               <TouchableOpacity
-                onPress={() => router.push('/(auth)/login')}
+                onPress={() => openAuthModal('sign_in')}
                 hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
               >
                 <Text style={styles.loginLinkText}>Log In</Text>
@@ -416,74 +428,91 @@ export default function WelcomeAuthScreen() {
         </View>
       </ScrollView>
 
-      {/* DEDICATED SIGN IN / SIGN UP MODAL */}
+      {/* DEDICATED AUTH BOTTOM SHEET */}
       <Modal
         visible={authModalVisible}
         animationType="slide"
         transparent={true}
         onRequestClose={() => setAuthModalVisible(false)}
       >
-        <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
-          <View style={styles.modalOverlay}>
-            <KeyboardAvoidingView
-              behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-              style={styles.keyboardAvoidingView}
-            >
-              <View
-                style={[
-                  styles.modalContent,
-                  { paddingBottom: Math.max(insets.bottom + 20, 32) },
-                ]}
-              >
-                {/* Header */}
-                <View style={styles.modalHeader}>
-                  <View style={styles.tabToggleRow}>
-                    <TouchableOpacity
-                      style={[styles.tabToggle, authAction === 'sign_in' && styles.tabToggleActive]}
-                      onPress={() => {
-                        setAuthAction('sign_in');
-                        setErrorMessage(null);
-                        setAuthStep('input');
-                      }}
-                    >
-                      <Text style={[styles.tabToggleText, authAction === 'sign_in' && styles.tabToggleTextActive]}>
-                        Log In
-                      </Text>
-                    </TouchableOpacity>
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={styles.modalAvoidingView}
+        >
+          {/* Backdrop tap dismisses keyboard and closes modal */}
+          <TouchableOpacity
+            style={styles.modalBackdrop}
+            activeOpacity={1}
+            onPress={() => {
+              Keyboard.dismiss();
+              setAuthModalVisible(false);
+            }}
+          />
 
-                    <TouchableOpacity
-                      style={[styles.tabToggle, authAction === 'sign_up' && styles.tabToggleActive]}
-                      onPress={() => {
-                        setAuthAction('sign_up');
-                        setErrorMessage(null);
-                        setAuthStep('input');
-                      }}
-                    >
-                      <Text style={[styles.tabToggleText, authAction === 'sign_up' && styles.tabToggleTextActive]}>
-                        Sign Up
-                      </Text>
-                    </TouchableOpacity>
-                  </View>
+          <View
+            style={[
+              styles.modalCard,
+              { paddingBottom: Math.max(insets.bottom + 16, 24) },
+            ]}
+          >
+            {/* Native style top handle */}
+            <View style={styles.dragHandle} />
+
+            <ScrollView
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+              bounces={false}
+            >
+              {/* Modal Header */}
+              <View style={styles.modalHeader}>
+                <View style={styles.tabToggleRow}>
+                  <TouchableOpacity
+                    style={[styles.tabToggle, authAction === 'sign_in' && styles.tabToggleActive]}
+                    onPress={() => {
+                      setAuthAction('sign_in');
+                      setErrorMessage(null);
+                      setAuthStep('input');
+                    }}
+                  >
+                    <Text style={[styles.tabToggleText, authAction === 'sign_in' && styles.tabToggleTextActive]}>
+                      Log In
+                    </Text>
+                  </TouchableOpacity>
 
                   <TouchableOpacity
-                    onPress={() => setAuthModalVisible(false)}
-                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                    style={[styles.tabToggle, authAction === 'sign_up' && styles.tabToggleActive]}
+                    onPress={() => {
+                      setAuthAction('sign_up');
+                      setErrorMessage(null);
+                      setAuthStep('input');
+                    }}
                   >
-                    <Ionicons name="close" size={24} color="#64748B" />
+                    <Text style={[styles.tabToggleText, authAction === 'sign_up' && styles.tabToggleTextActive]}>
+                      Sign Up
+                    </Text>
                   </TouchableOpacity>
                 </View>
 
-                {/* Error Banner */}
-                {errorMessage && (
-                  <View style={styles.errorBanner}>
-                    <Ionicons name="alert-circle" size={18} color="#DC2626" />
-                    <Text style={styles.errorText}>{errorMessage}</Text>
-                  </View>
-                )}
+                <TouchableOpacity
+                  onPress={() => setAuthModalVisible(false)}
+                  hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+                >
+                  <Ionicons name="close" size={24} color="#64748B" />
+                </TouchableOpacity>
+              </View>
 
-                {authStep === 'input' ? (
-                  <View style={styles.modalBody}>
-                    {/* Method Switch: Password vs Code */}
+              {/* Error Banner */}
+              {errorMessage && (
+                <View style={styles.errorBanner}>
+                  <Ionicons name="alert-circle" size={18} color="#DC2626" />
+                  <Text style={styles.errorText}>{errorMessage}</Text>
+                </View>
+              )}
+
+              {authStep === 'input' ? (
+                <View style={styles.modalBody}>
+                  {/* Mode switcher for Sign In only: Password vs OTP */}
+                  {authAction === 'sign_in' && (
                     <View style={styles.methodRow}>
                       <TouchableOpacity
                         style={[styles.methodPill, authMethod === 'password' && styles.methodPillActive]}
@@ -503,93 +532,90 @@ export default function WelcomeAuthScreen() {
                         </Text>
                       </TouchableOpacity>
                     </View>
+                  )}
 
-                    {/* Mode Toggle: Email vs Phone */}
-                    <View style={styles.modeToggleRow}>
-                      <TouchableOpacity
-                        onPress={() => {
-                          setAuthMode(authMode === 'email' ? 'phone' : 'email');
-                          setIdentifier('');
-                          setErrorMessage(null);
-                        }}
-                      >
-                        <Text style={styles.modeToggleText}>
-                          Use {authMode === 'email' ? 'phone number' : 'email'} instead
-                        </Text>
-                      </TouchableOpacity>
+                  {/* Email Input Box */}
+                  <View style={styles.inputGroup}>
+                    <Text style={styles.fieldLabel}>Email Address</Text>
+                    <View style={styles.inputContainer}>
+                      <Ionicons name="mail-outline" size={20} color="#94A3B8" style={{ marginRight: 10 }} />
+                      <TextInput
+                        style={styles.textInput}
+                        placeholder="you@example.com"
+                        placeholderTextColor="#94A3B8"
+                        keyboardType="email-address"
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                        value={identifier}
+                        onChangeText={setIdentifier}
+                      />
                     </View>
+                  </View>
 
-                    {/* Identifier Input */}
-                    {authMode === 'phone' ? (
+                  {/* Password Input Box (Shown for Sign Up, or Sign In with Password) */}
+                  {(authAction === 'sign_up' || authMethod === 'password') && (
+                    <View style={styles.inputGroup}>
+                      <Text style={styles.fieldLabel}>
+                        {authAction === 'sign_up' ? 'Create Password' : 'Password'}
+                      </Text>
                       <View style={styles.inputContainer}>
-                        <Text style={styles.prefixText}>🇮🇳 +91</Text>
+                        <Ionicons name="lock-closed-outline" size={20} color="#94A3B8" style={{ marginRight: 10 }} />
                         <TextInput
                           style={styles.textInput}
-                          placeholder="98765 43210"
+                          placeholder={authAction === 'sign_up' ? 'At least 8 characters' : 'Enter your password'}
                           placeholderTextColor="#94A3B8"
-                          keyboardType="phone-pad"
-                          value={identifier}
-                          onChangeText={setIdentifier}
-                          autoFocus
-                        />
-                      </View>
-                    ) : (
-                      <View style={styles.inputContainer}>
-                        <Ionicons name="mail-outline" size={20} color="#94A3B8" style={{ marginRight: 8 }} />
-                        <TextInput
-                          style={styles.textInput}
-                          placeholder="you@example.com"
-                          placeholderTextColor="#94A3B8"
-                          keyboardType="email-address"
+                          secureTextEntry={!showPassword}
                           autoCapitalize="none"
-                          value={identifier}
-                          onChangeText={setIdentifier}
-                          autoFocus
-                        />
-                      </View>
-                    )}
-
-                    {/* Password Input (if password method chosen) */}
-                    {authMethod === 'password' && (
-                      <View style={styles.inputContainer}>
-                        <Ionicons name="lock-closed-outline" size={20} color="#94A3B8" style={{ marginRight: 8 }} />
-                        <TextInput
-                          style={styles.textInput}
-                          placeholder="Enter password"
-                          placeholderTextColor="#94A3B8"
-                          secureTextEntry
                           value={password}
                           onChangeText={setPassword}
                         />
+                        <TouchableOpacity
+                          onPress={() => setShowPassword(!showPassword)}
+                          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                        >
+                          <Ionicons
+                            name={showPassword ? 'eye-off-outline' : 'eye-outline'}
+                            size={20}
+                            color="#64748B"
+                          />
+                        </TouchableOpacity>
                       </View>
-                    )}
+                    </View>
+                  )}
 
-                    {/* Submit Button */}
-                    <TouchableOpacity
-                      style={styles.modalSubmitButton}
-                      onPress={handleSubmitInput}
-                      disabled={loading}
-                    >
-                      {loading ? (
-                        <ActivityIndicator color="#FFFFFF" />
-                      ) : (
-                        <Text style={styles.modalSubmitText}>
-                          {authAction === 'sign_in' ? 'Log In' : 'Create Account'}
-                        </Text>
-                      )}
-                    </TouchableOpacity>
-                  </View>
-                ) : (
-                  /* OTP Verification Step */
-                  <View style={styles.modalBody}>
-                    <Text style={styles.modalSub}>
-                      Enter the verification code sent to{' '}
-                      <Text style={{ fontWeight: '700', color: '#0F172A' }}>
-                        {identifier}
+                  {/* Action Button */}
+                  <TouchableOpacity
+                    style={styles.modalSubmitButton}
+                    onPress={handleSubmitInput}
+                    disabled={loading}
+                    activeOpacity={0.85}
+                  >
+                    {loading ? (
+                      <ActivityIndicator color="#FFFFFF" />
+                    ) : (
+                      <Text style={styles.modalSubmitText}>
+                        {authAction === 'sign_up'
+                          ? 'Create Account'
+                          : authMethod === 'password'
+                          ? 'Log In'
+                          : 'Send Verification Code'}
                       </Text>
+                    )}
+                  </TouchableOpacity>
+                </View>
+              ) : (
+                /* OTP Verification View */
+                <View style={styles.modalBody}>
+                  <View style={styles.otpHeader}>
+                    <Ionicons name="mail-open-outline" size={36} color="#1E60F4" style={{ alignSelf: 'center', marginBottom: 8 }} />
+                    <Text style={styles.modalSub}>
+                      Enter the 6-digit verification code sent to{'\n'}
+                      <Text style={{ fontWeight: '700', color: '#0F172A' }}>{identifier}</Text>
                     </Text>
+                  </View>
 
-                    <View style={styles.inputContainer}>
+                  <View style={styles.inputGroup}>
+                    <View style={[styles.inputContainer, { justifyContent: 'center' }]}>
                       <TextInput
                         style={[styles.textInput, styles.otpInput]}
                         placeholder="000000"
@@ -601,31 +627,39 @@ export default function WelcomeAuthScreen() {
                         autoFocus
                       />
                     </View>
-
-                    <TouchableOpacity
-                      style={styles.modalSubmitButton}
-                      onPress={handleVerifyOtp}
-                      disabled={loading}
-                    >
-                      {loading ? (
-                        <ActivityIndicator color="#FFFFFF" />
-                      ) : (
-                        <Text style={styles.modalSubmitText}>Verify & Proceed</Text>
-                      )}
-                    </TouchableOpacity>
-
-                    <TouchableOpacity
-                      style={{ marginTop: 12, alignItems: 'center' }}
-                      onPress={() => setAuthStep('input')}
-                    >
-                      <Text style={{ color: '#1E60F4', fontSize: 14 }}>Back to edit details</Text>
-                    </TouchableOpacity>
                   </View>
-                )}
-              </View>
-            </KeyboardAvoidingView>
+
+                  <TouchableOpacity
+                    style={styles.modalSubmitButton}
+                    onPress={handleVerifyOtp}
+                    disabled={loading}
+                    activeOpacity={0.85}
+                  >
+                    {loading ? (
+                      <ActivityIndicator color="#FFFFFF" />
+                    ) : (
+                      <Text style={styles.modalSubmitText}>
+                        {authAction === 'sign_up' ? 'Verify & Continue' : 'Verify & Log In'}
+                      </Text>
+                    )}
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={{ marginTop: 14, alignItems: 'center', paddingVertical: 4 }}
+                    onPress={() => {
+                      setAuthStep('input');
+                      setErrorMessage(null);
+                    }}
+                  >
+                    <Text style={{ color: '#1E60F4', fontSize: 14, fontWeight: '600' }}>
+                      ← Change email / Resend code
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              )}
+            </ScrollView>
           </View>
-        </TouchableWithoutFeedback>
+        </KeyboardAvoidingView>
       </Modal>
     </View>
   );
@@ -722,7 +756,7 @@ const styles = StyleSheet.create({
     gap: 12,
     marginBottom: 20,
   },
-  phoneButton: {
+  primaryActionButton: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -738,7 +772,7 @@ const styles = StyleSheet.create({
   btnIcon: {
     marginRight: 10,
   },
-  phoneButtonText: {
+  primaryActionButtonText: {
     color: '#FFFFFF',
     fontSize: 16,
     fontWeight: '700',
@@ -757,16 +791,6 @@ const styles = StyleSheet.create({
     color: '#0F172A',
     fontSize: 16,
     fontWeight: '700',
-  },
-  emailButton: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 6,
-  },
-  emailButtonText: {
-    color: '#1E60F4',
-    fontSize: 15,
-    fontWeight: '600',
   },
   loginRow: {
     flexDirection: 'row',
@@ -809,19 +833,35 @@ const styles = StyleSheet.create({
     lineHeight: 18,
     color: '#64748B',
   },
-  modalOverlay: {
+  modalAvoidingView: {
     flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.6)',
     justifyContent: 'flex-end',
   },
-  keyboardAvoidingView: {
-    width: '100%',
+  modalBackdrop: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: 'rgba(15, 23, 42, 0.65)',
   },
-  modalContent: {
+  modalCard: {
     backgroundColor: '#FFFFFF',
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
-    padding: 24,
+    paddingHorizontal: 24,
+    paddingTop: 12,
+    width: '100%',
+    maxHeight: Dimensions.get('window').height * 0.85,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: -4 },
+    shadowOpacity: 0.12,
+    shadowRadius: 16,
+    elevation: 20,
+  },
+  dragHandle: {
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: '#CBD5E1',
+    alignSelf: 'center',
+    marginBottom: 16,
   },
   modalHeader: {
     flexDirection: 'row',
@@ -880,7 +920,7 @@ const styles = StyleSheet.create({
   methodRow: {
     flexDirection: 'row',
     gap: 8,
-    marginBottom: 4,
+    marginBottom: 2,
   },
   methodPill: {
     paddingVertical: 6,
@@ -903,20 +943,23 @@ const styles = StyleSheet.create({
     color: '#1E60F4',
     fontWeight: '700',
   },
-  modeToggleRow: {
-    alignItems: 'flex-end',
-    marginBottom: 4,
-  },
-  modeToggleText: {
-    fontSize: 13,
-    color: '#1E60F4',
-    fontWeight: '600',
+  otpHeader: {
+    alignItems: 'center',
+    marginBottom: 8,
   },
   modalSub: {
     fontSize: 14,
     color: '#64748B',
-    marginBottom: 16,
+    textAlign: 'center',
     lineHeight: 20,
+  },
+  inputGroup: {
+    gap: 6,
+  },
+  fieldLabel: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#334155',
   },
   inputContainer: {
     flexDirection: 'row',
@@ -925,23 +968,18 @@ const styles = StyleSheet.create({
     borderColor: '#E2E8F0',
     borderRadius: 16,
     paddingHorizontal: 16,
-    height: 54,
+    height: 52,
     backgroundColor: '#F8FAFC',
-  },
-  prefixText: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#0F172A',
-    marginRight: 10,
   },
   textInput: {
     flex: 1,
-    fontSize: 16,
+    fontSize: 15,
     color: '#0F172A',
   },
   otpInput: {
-    letterSpacing: 4,
-    fontSize: 22,
+    letterSpacing: 6,
+    fontSize: 24,
+    fontWeight: '700',
     textAlign: 'center',
   },
   modalSubmitButton: {

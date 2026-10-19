@@ -38,7 +38,10 @@ export default function ChatsTabScreen() {
     try {
       const userGames = await DataService.getUserGames(user.id);
       const confirmedGames = userGames.filter(
-        (g) => g.userRole === 'host' || g.userRole === 'approved'
+        (g) =>
+          !g.completed &&
+          g.status !== 'completed' &&
+          (g.userRole === 'host' || g.userRole === 'approved')
       );
 
       const items: ChatItemData[] = await Promise.all(

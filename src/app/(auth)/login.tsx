@@ -6,10 +6,7 @@ import {
   TouchableOpacity,
   TextInput,
   ActivityIndicator,
-  KeyboardAvoidingView,
   Platform,
-  TouchableWithoutFeedback,
-  Keyboard,
   StatusBar,
 } from 'react-native';
 import { KeyboardAwareScrollView } from 'react-native-keyboard-aware-scroll-view';
@@ -18,6 +15,7 @@ import { useSignIn, useSSO, useClerk } from '@clerk/expo';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons, FontAwesome } from '@expo/vector-icons';
 import * as AuthSession from 'expo-auth-session';
+import { useOnboarding } from '@/context/onboarding-context';
 
 export default function LoginScreen() {
   const router = useRouter();
@@ -25,9 +23,9 @@ export default function LoginScreen() {
   const { signIn, fetchStatus } = useSignIn();
   const { startSSOFlow } = useSSO();
   const clerk = useClerk();
+  const { refreshStatus } = useOnboarding();
 
   // State
-  const [authType, setAuthType] = useState<'email' | 'phone'>('email');
   const [usePassword, setUsePassword] = useState(true);
   const [identifier, setIdentifier] = useState('yuvrajtripathi7020@gmail.com');
   const [password, setPassword] = useState('PlayMate2026!');
@@ -37,10 +35,22 @@ export default function LoginScreen() {
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  // Helper to complete authentication and navigate
+  const completeAuthAndNavigate = async (sessionId?: string | null) => {
+    if (sessionId && clerk.setActive) {
+      await clerk.setActive({ session: sessionId });
+    }
+    const completed = await refreshStatus();
+    if (completed) {
+      router.replace('/(tabs)');
+    } else {
+      router.replace('/onboarding/step1');
+    }
+  };
+
   // Direct 1-tap login helper for testing
   const handleDirectLogin = async (email: string, pass: string) => {
     if (!signIn) return;
-    setAuthType('email');
     setUsePassword(true);
     setIdentifier(email);
     setPassword(pass);
@@ -49,7 +59,7 @@ export default function LoginScreen() {
 
     try {
       const { error } = await signIn.password({
-        identifier: email,
+        identifier: email.trim().toLowerCase(),
         password: pass,
       });
 
@@ -59,11 +69,7 @@ export default function LoginScreen() {
         return;
       }
 
-      if (signIn.createdSessionId && clerk.setActive) {
-        await clerk.setActive({ session: signIn.createdSessionId });
-      }
-      await signIn.finalize();
-      // InitialLayout checks onboarding status and routes to /onboarding/step1 or /(tabs)
+      await completeAuthAndNavigate(signIn.createdSessionId);
     } catch (err: unknown) {
       console.log('Direct login error:', err);
       const msg = (err as Error)?.message || 'Login failed';
@@ -87,7 +93,12 @@ export default function LoginScreen() {
 
       if (createdSessionId && setActive) {
         await setActive({ session: createdSessionId });
-        // InitialLayout checks onboarding status and routes to /onboarding/step1 or /(tabs)
+        const completed = await refreshStatus();
+        if (completed) {
+          router.replace('/(tabs)');
+        } else {
+          router.replace('/onboarding/step1');
+        }
       }
     } catch (err: unknown) {
       console.log('Google Sign-In error:', err);
@@ -107,8 +118,9 @@ export default function LoginScreen() {
       setErrorMessage('Sign-in service is initializing. Please try again.');
       return;
     }
-    if (!identifier.trim()) {
-      setErrorMessage(authType === 'email' ? 'Please enter your email' : 'Please enter your phone number');
+    const trimmedEmail = identifier.trim().toLowerCase();
+    if (!trimmedEmail) {
+      setErrorMessage('Please enter your email address');
       return;
     }
     if (!password) {
@@ -119,16 +131,9 @@ export default function LoginScreen() {
     setLoading(true);
     setErrorMessage(null);
 
-    const formattedTarget =
-      authType === 'phone'
-        ? identifier.startsWith('+')
-          ? identifier.trim()
-          : `+91${identifier.trim()}`
-        : identifier.trim();
-
     try {
       const { error } = await signIn.password({
-        identifier: formattedTarget,
+        identifier: trimmedEmail,
         password: password,
       });
 
@@ -138,11 +143,7 @@ export default function LoginScreen() {
         return;
       }
 
-      if (signIn.createdSessionId && clerk.setActive) {
-        await clerk.setActive({ session: signIn.createdSessionId });
-      }
-      await signIn.finalize();
-      // InitialLayout checks onboarding status and routes to /onboarding/step1 or /(tabs)
+      await completeAuthAndNavigate(signIn.createdSessionId);
     } catch (err: unknown) {
       console.log('Login error:', err);
       const clerkErr = err as { errors?: { code: string; message: string; longMessage?: string }[]; message?: string };
@@ -150,7 +151,7 @@ export default function LoginScreen() {
       const msg = clerkErr?.errors?.[0]?.longMessage || clerkErr?.errors?.[0]?.message || (err as Error)?.message || 'Log in failed';
 
       if (code === 'form_identifier_not_found') {
-        setErrorMessage("We couldn't find an account with this identifier. Please sign up first.");
+        setErrorMessage("We couldn't find an account with this email. Please sign up first.");
       } else if (code === 'form_password_incorrect') {
         setErrorMessage('Incorrect password. Please try again or log in with OTP.');
       } else {
@@ -167,26 +168,17 @@ export default function LoginScreen() {
       setErrorMessage('Sign-in service is initializing. Please try again.');
       return;
     }
-    if (!identifier.trim()) {
-      setErrorMessage(authType === 'email' ? 'Please enter your email' : 'Please enter your phone number');
+    const trimmedEmail = identifier.trim().toLowerCase();
+    if (!trimmedEmail) {
+      setErrorMessage('Please enter your email address');
       return;
     }
 
     setLoading(true);
     setErrorMessage(null);
 
-    const formattedTarget =
-      authType === 'phone'
-        ? identifier.startsWith('+')
-          ? identifier.trim()
-          : `+91${identifier.trim()}`
-        : identifier.trim();
-
     try {
-      const { error } =
-        authType === 'phone'
-          ? await signIn.phoneCode.sendCode({ phoneNumber: formattedTarget })
-          : await signIn.emailCode.sendCode({ emailAddress: formattedTarget });
+      const { error } = await signIn.emailCode.sendCode({ emailAddress: trimmedEmail });
 
       if (error) {
         setErrorMessage(error.longMessage || error.message || 'Failed to send OTP code');
@@ -202,7 +194,7 @@ export default function LoginScreen() {
       const msg = clerkErr?.errors?.[0]?.longMessage || clerkErr?.errors?.[0]?.message || (err as Error)?.message || 'Failed to send OTP';
 
       if (code === 'form_identifier_not_found') {
-        setErrorMessage('No account found with this identifier. Please sign up first.');
+        setErrorMessage('No account found with this email. Please sign up first.');
       } else {
         setErrorMessage(msg);
       }
@@ -214,7 +206,7 @@ export default function LoginScreen() {
   // Handle Verify OTP
   const handleVerifyOtp = async () => {
     if (!signIn) return;
-    if (!otpCode || otpCode.length < 4) {
+    if (!otpCode || otpCode.trim().length < 4) {
       setErrorMessage('Please enter the 6-digit code');
       return;
     }
@@ -223,10 +215,7 @@ export default function LoginScreen() {
     setErrorMessage(null);
 
     try {
-      const { error } =
-        authType === 'phone'
-          ? await signIn.phoneCode.verifyCode({ code: otpCode.trim() })
-          : await signIn.emailCode.verifyCode({ code: otpCode.trim() });
+      const { error } = await signIn.emailCode.verifyCode({ code: otpCode.trim() });
 
       if (error) {
         setErrorMessage(error.longMessage || error.message || 'Invalid code. Please try again.');
@@ -234,11 +223,7 @@ export default function LoginScreen() {
         return;
       }
 
-      if (signIn.createdSessionId && clerk.setActive) {
-        await clerk.setActive({ session: signIn.createdSessionId });
-      }
-      await signIn.finalize();
-      // InitialLayout checks onboarding status and routes to /onboarding/step1 or /(tabs)
+      await completeAuthAndNavigate(signIn.createdSessionId);
     } catch (err: unknown) {
       console.log('Verify OTP error:', err);
       const clerkErr = err as { errors?: { message: string; longMessage?: string }[]; message?: string };
@@ -250,298 +235,228 @@ export default function LoginScreen() {
   };
 
   return (
-    <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
-      <View style={styles.container}>
-        <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
+    <View style={styles.container}>
+      <StatusBar barStyle="dark-content" backgroundColor="#FFFFFF" />
 
-        {/* Top App Bar */}
-        <View style={[styles.topBar, { paddingTop: Math.max(insets.top + 8, 20) }]}>
-          <TouchableOpacity
-            style={styles.backButton}
-            onPress={() => router.back()}
-            hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-          >
-            <Ionicons name="arrow-back" size={24} color="#0F172A" />
-          </TouchableOpacity>
-          <View style={styles.brandBadge}>
-            <Ionicons name="globe-outline" size={16} color="#1E60F4" />
-            <Text style={styles.brandTitle}>PlayMate</Text>
-          </View>
-          <View style={{ width: 40 }} />
+      {/* Top App Bar */}
+      <View style={[styles.topBar, { paddingTop: Math.max(insets.top + 8, 20) }]}>
+        <TouchableOpacity
+          style={styles.backButton}
+          onPress={() => router.back()}
+          hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+        >
+          <Ionicons name="arrow-back" size={24} color="#0F172A" />
+        </TouchableOpacity>
+        <View style={styles.brandBadge}>
+          <Ionicons name="globe-outline" size={16} color="#1E60F4" />
+          <Text style={styles.brandTitle}>PlayMate</Text>
+        </View>
+        <View style={{ width: 40 }} />
+      </View>
+
+      {/* Keyboard Aware Scroll View handles all input focus and scroll offsets */}
+      <KeyboardAwareScrollView
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingBottom: Math.max(insets.bottom + 24, 32) },
+        ]}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+        enableOnAndroid={true}
+        enableAutomaticScroll={true}
+        extraScrollHeight={Platform.OS === 'ios' ? 24 : 40}
+      >
+        {/* Header info */}
+        <View style={styles.header}>
+          <Text style={styles.title}>Welcome back</Text>
+          <Text style={styles.subtitle}>
+            Log in to find games and teammates near you in Delhi NCR, Bangalore, Mumbai & Hyderabad.
+          </Text>
         </View>
 
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={{ flex: 1 }}
-        >
-          <KeyboardAwareScrollView
-            contentContainerStyle={[
-              styles.scrollContent,
-              { paddingBottom: Math.max(insets.bottom + 24, 32) },
-            ]}
-            keyboardShouldPersistTaps="handled"
-            showsVerticalScrollIndicator={false}
-            enableOnAndroid={true}
-            enableAutomaticScroll={true}
-            extraScrollHeight={Platform.OS === 'ios' ? 20 : 40}
+        {/* Error Banner */}
+        {errorMessage && (
+          <View style={styles.errorBanner}>
+            <Ionicons name="alert-circle" size={18} color="#DC2626" />
+            <Text style={styles.errorText}>{errorMessage}</Text>
+          </View>
+        )}
+
+        {/* Quick Access Test Accounts */}
+        <View style={styles.quickAccessSection}>
+          <Text style={styles.quickAccessLabel}>⚡ QUICK ACCESS / TEST ACCOUNTS</Text>
+          <TouchableOpacity
+            style={styles.quickAccountBtn}
+            activeOpacity={0.8}
+            onPress={() => handleDirectLogin('yuvrajtripathi7020@gmail.com', 'PlayMate2026!')}
+            disabled={loading}
           >
-            {/* Header info */}
-            <View style={styles.header}>
-              <Text style={styles.title}>Welcome back</Text>
-              <Text style={styles.subtitle}>
-                Log in to find games and teammates near you in Delhi NCR, Bangalore, Mumbai & Hyderabad.
+            <View style={styles.quickAvatarCircle}>
+              <Text style={styles.quickAvatarText}>YT</Text>
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.quickAccountName}>Yuvraj Tripathi</Text>
+              <Text style={styles.quickAccountEmail}>yuvrajtripathi7020@gmail.com</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color="#1E60F4" />
+          </TouchableOpacity>
+        </View>
+
+        {!awaitingOtp ? (
+          <View style={styles.formCard}>
+            {/* Email Address Input */}
+            <Text style={styles.inputLabel}>Email Address</Text>
+            <View style={styles.inputWrapper}>
+              <Ionicons name="mail-outline" size={18} color="#94A3B8" style={{ marginRight: 8 }} />
+              <TextInput
+                style={styles.textInput}
+                placeholder="you@example.com"
+                placeholderTextColor="#94A3B8"
+                keyboardType="email-address"
+                autoCapitalize="none"
+                autoCorrect={false}
+                value={identifier}
+                onChangeText={setIdentifier}
+              />
+            </View>
+
+            {/* Password vs OTP Switcher */}
+            <View style={styles.methodSwitcherRow}>
+              <Text style={styles.inputLabel}>
+                {usePassword ? 'Password' : 'Log in using OTP'}
+              </Text>
+              <TouchableOpacity
+                onPress={() => {
+                  setUsePassword(!usePassword);
+                  setErrorMessage(null);
+                }}
+              >
+                <Text style={styles.switchMethodLink}>
+                  {usePassword ? 'Use OTP code instead' : 'Use password instead'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            {/* Password Input (if Password mode) */}
+            {usePassword && (
+              <View style={styles.inputWrapper}>
+                <Ionicons name="lock-closed-outline" size={18} color="#94A3B8" style={{ marginRight: 8 }} />
+                <TextInput
+                  style={styles.textInput}
+                  placeholder="Enter your password"
+                  placeholderTextColor="#94A3B8"
+                  secureTextEntry={!showPassword}
+                  value={password}
+                  onChangeText={setPassword}
+                />
+                <TouchableOpacity
+                  onPress={() => setShowPassword(!showPassword)}
+                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                >
+                  <Ionicons
+                    name={showPassword ? 'eye-off-outline' : 'eye-outline'}
+                    size={18}
+                    color="#64748B"
+                  />
+                </TouchableOpacity>
+              </View>
+            )}
+
+            {/* Submit Button */}
+            <TouchableOpacity
+              style={[styles.primaryButton, loading && styles.buttonDisabled]}
+              onPress={usePassword ? handlePasswordLogin : handleSendOtp}
+              disabled={loading || fetchStatus === 'fetching'}
+              activeOpacity={0.85}
+            >
+              {loading ? (
+                <ActivityIndicator color="#FFFFFF" />
+              ) : (
+                <Text style={styles.primaryButtonText}>
+                  {usePassword ? 'Log In' : 'Send Verification Code'}
+                </Text>
+              )}
+            </TouchableOpacity>
+          </View>
+        ) : (
+          /* OTP Verification View */
+          <View style={styles.formCard}>
+            <View style={styles.otpHeader}>
+              <Ionicons name="shield-checkmark-outline" size={36} color="#1E60F4" />
+              <Text style={styles.otpTitle}>Enter 6-Digit Code</Text>
+              <Text style={styles.otpSubtitle}>
+                We sent a verification code to{' '}
+                <Text style={{ fontWeight: '700', color: '#0F172A' }}>{identifier}</Text>
               </Text>
             </View>
 
-            {/* Error Banner */}
-            {errorMessage && (
-              <View style={styles.errorBanner}>
-                <Ionicons name="alert-circle" size={18} color="#DC2626" />
-                <Text style={styles.errorText}>{errorMessage}</Text>
-              </View>
-            )}
-
-            {/* Direct 1-Tap Log In Cards for fast testing */}
-            <View style={styles.quickAccessSection}>
-              <Text style={styles.quickAccessLabel}>⚡ QUICK ACCESS / TEST ACCOUNTS</Text>
-              <TouchableOpacity
-                style={styles.quickAccountBtn}
-                activeOpacity={0.8}
-                onPress={() => handleDirectLogin('yuvrajtripathi7020@gmail.com', 'PlayMate2026!')}
-                disabled={loading}
-              >
-                <View style={styles.quickAvatarCircle}>
-                  <Text style={styles.quickAvatarText}>YT</Text>
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.quickAccountName}>Yuvraj Tripathi</Text>
-                  <Text style={styles.quickAccountEmail}>yuvrajtripathi7020@gmail.com</Text>
-                </View>
-                <Ionicons name="chevron-forward" size={18} color="#1E60F4" />
-              </TouchableOpacity>
+            <View style={[styles.inputWrapper, { justifyContent: 'center', marginTop: 16 }]}>
+              <TextInput
+                style={[styles.textInput, styles.otpInput]}
+                placeholder="000000"
+                placeholderTextColor="#94A3B8"
+                keyboardType="number-pad"
+                maxLength={6}
+                value={otpCode}
+                onChangeText={setOtpCode}
+                autoFocus
+              />
             </View>
 
-            {/* Email vs Phone Tabs */}
-            {!awaitingOtp && (
-              <View style={styles.tabContainer}>
-                <TouchableOpacity
-                  style={[styles.tabButton, authType === 'email' && styles.tabButtonActive]}
-                  onPress={() => {
-                    setAuthType('email');
-                    setErrorMessage(null);
-                  }}
-                >
-                  <Ionicons
-                    name="mail-outline"
-                    size={16}
-                    color={authType === 'email' ? '#1E60F4' : '#64748B'}
-                  />
-                  <Text
-                    style={[
-                      styles.tabButtonText,
-                      authType === 'email' && styles.tabButtonTextActive,
-                    ]}
-                  >
-                    Email
-                  </Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={[styles.tabButton, authType === 'phone' && styles.tabButtonActive]}
-                  onPress={() => {
-                    setAuthType('phone');
-                    setErrorMessage(null);
-                  }}
-                >
-                  <Ionicons
-                    name="call-outline"
-                    size={16}
-                    color={authType === 'phone' ? '#1E60F4' : '#64748B'}
-                  />
-                  <Text
-                    style={[
-                      styles.tabButtonText,
-                      authType === 'phone' && styles.tabButtonTextActive,
-                    ]}
-                  >
-                    Phone
-                  </Text>
-                </TouchableOpacity>
-              </View>
-            )}
-
-            {!awaitingOtp ? (
-              <View style={styles.formCard}>
-                {/* Identifier Input */}
-                <Text style={styles.inputLabel}>
-                  {authType === 'email' ? 'Email Address' : 'Phone Number'}
-                </Text>
-                {authType === 'phone' ? (
-                  <View style={styles.inputWrapper}>
-                    <Text style={styles.countryPrefix}>🇮🇳 +91</Text>
-                    <TextInput
-                      style={styles.textInput}
-                      placeholder="98765 43210"
-                      placeholderTextColor="#94A3B8"
-                      keyboardType="phone-pad"
-                      value={identifier}
-                      onChangeText={setIdentifier}
-                    />
-                  </View>
-                ) : (
-                  <View style={styles.inputWrapper}>
-                    <Ionicons name="mail-outline" size={18} color="#94A3B8" style={{ marginRight: 8 }} />
-                    <TextInput
-                      style={styles.textInput}
-                      placeholder="you@example.com"
-                      placeholderTextColor="#94A3B8"
-                      keyboardType="email-address"
-                      autoCapitalize="none"
-                      value={identifier}
-                      onChangeText={setIdentifier}
-                    />
-                  </View>
-                )}
-
-                {/* Password vs OTP Switcher */}
-                <View style={styles.methodSwitcherRow}>
-                  <Text style={styles.inputLabel}>
-                    {usePassword ? 'Password' : 'Log in using OTP'}
-                  </Text>
-                  <TouchableOpacity
-                    onPress={() => {
-                      setUsePassword(!usePassword);
-                      setErrorMessage(null);
-                    }}
-                  >
-                    <Text style={styles.switchMethodLink}>
-                      {usePassword ? 'Use OTP code instead' : 'Use password instead'}
-                    </Text>
-                  </TouchableOpacity>
-                </View>
-
-                {/* Password Input (if Password mode) */}
-                {usePassword && (
-                  <View style={styles.inputWrapper}>
-                    <Ionicons name="lock-closed-outline" size={18} color="#94A3B8" style={{ marginRight: 8 }} />
-                    <TextInput
-                      style={styles.textInput}
-                      placeholder="Enter your password"
-                      placeholderTextColor="#94A3B8"
-                      secureTextEntry={!showPassword}
-                      value={password}
-                      onChangeText={setPassword}
-                    />
-                    <TouchableOpacity
-                      onPress={() => setShowPassword(!showPassword)}
-                      hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                    >
-                      <Ionicons
-                        name={showPassword ? 'eye-off-outline' : 'eye-outline'}
-                        size={18}
-                        color="#64748B"
-                      />
-                    </TouchableOpacity>
-                  </View>
-                )}
-
-                {/* Submit Button */}
-                <TouchableOpacity
-                  style={[styles.primaryButton, loading && styles.buttonDisabled]}
-                  onPress={usePassword ? handlePasswordLogin : handleSendOtp}
-                  disabled={loading || fetchStatus === 'fetching'}
-                  activeOpacity={0.85}
-                >
-                  {loading ? (
-                    <ActivityIndicator color="#FFFFFF" />
-                  ) : (
-                    <Text style={styles.primaryButtonText}>
-                      {usePassword ? 'Log In' : 'Send Verification Code'}
-                    </Text>
-                  )}
-                </TouchableOpacity>
-              </View>
-            ) : (
-              /* OTP Verification View */
-              <View style={styles.formCard}>
-                <View style={styles.otpHeader}>
-                  <Ionicons name="shield-checkmark-outline" size={36} color="#1E60F4" />
-                  <Text style={styles.otpTitle}>Enter 6-Digit Code</Text>
-                  <Text style={styles.otpSubtitle}>
-                    We sent a verification code to{' '}
-                    <Text style={{ fontWeight: '700', color: '#0F172A' }}>{identifier}</Text>
-                  </Text>
-                </View>
-
-                <View style={[styles.inputWrapper, { justifyContent: 'center', marginTop: 16 }]}>
-                  <TextInput
-                    style={[styles.textInput, styles.otpInput]}
-                    placeholder="000000"
-                    placeholderTextColor="#94A3B8"
-                    keyboardType="number-pad"
-                    maxLength={6}
-                    value={otpCode}
-                    onChangeText={setOtpCode}
-                    autoFocus
-                  />
-                </View>
-
-                <TouchableOpacity
-                  style={[styles.primaryButton, loading && styles.buttonDisabled, { marginTop: 20 }]}
-                  onPress={handleVerifyOtp}
-                  disabled={loading}
-                  activeOpacity={0.85}
-                >
-                  {loading ? (
-                    <ActivityIndicator color="#FFFFFF" />
-                  ) : (
-                    <Text style={styles.primaryButtonText}>Verify & Enter App</Text>
-                  )}
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  style={styles.backToInputBtn}
-                  onPress={() => {
-                    setAwaitingOtp(false);
-                    setOtpCode('');
-                    setErrorMessage(null);
-                  }}
-                >
-                  <Ionicons name="arrow-back" size={16} color="#1E60F4" />
-                  <Text style={styles.backToInputText}>Change details / Resend</Text>
-                </TouchableOpacity>
-              </View>
-            )}
-
-            {/* Divider */}
-            <View style={styles.dividerRow}>
-              <View style={styles.dividerLine} />
-              <Text style={styles.dividerText}>or continue with</Text>
-              <View style={styles.dividerLine} />
-            </View>
-
-            {/* Google SSO Button */}
             <TouchableOpacity
-              style={styles.googleButton}
-              onPress={handleGoogleSignIn}
+              style={[styles.primaryButton, loading && styles.buttonDisabled, { marginTop: 20 }]}
+              onPress={handleVerifyOtp}
               disabled={loading}
               activeOpacity={0.85}
             >
-              <FontAwesome name="google" size={18} color="#EA4335" style={{ marginRight: 10 }} />
-              <Text style={styles.googleButtonText}>Continue with Google</Text>
+              {loading ? (
+                <ActivityIndicator color="#FFFFFF" />
+              ) : (
+                <Text style={styles.primaryButtonText}>Verify & Enter App</Text>
+              )}
             </TouchableOpacity>
 
-            {/* Bottom Signup Switch */}
-            <View style={styles.footerRow}>
-              <Text style={styles.footerText}>Don&apos;t have an account yet? </Text>
-              <TouchableOpacity onPress={() => router.replace('/(auth)/welcome')}>
-                <Text style={styles.footerLink}>Create account</Text>
-              </TouchableOpacity>
-            </View>
-          </KeyboardAwareScrollView>
-        </KeyboardAvoidingView>
-      </View>
-    </TouchableWithoutFeedback>
+            <TouchableOpacity
+              style={styles.backToInputBtn}
+              onPress={() => {
+                setAwaitingOtp(false);
+                setOtpCode('');
+                setErrorMessage(null);
+              }}
+            >
+              <Ionicons name="arrow-back" size={16} color="#1E60F4" />
+              <Text style={styles.backToInputText}>Change email / Resend</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+
+        {/* Divider */}
+        <View style={styles.dividerRow}>
+          <View style={styles.dividerLine} />
+          <Text style={styles.dividerText}>or continue with</Text>
+          <View style={styles.dividerLine} />
+        </View>
+
+        {/* Google SSO Button */}
+        <TouchableOpacity
+          style={styles.googleButton}
+          onPress={handleGoogleSignIn}
+          disabled={loading}
+          activeOpacity={0.85}
+        >
+          <FontAwesome name="google" size={18} color="#EA4335" style={{ marginRight: 10 }} />
+          <Text style={styles.googleButtonText}>Continue with Google</Text>
+        </TouchableOpacity>
+
+        {/* Bottom Signup Switch */}
+        <View style={styles.footerRow}>
+          <Text style={styles.footerText}>Don&apos;t have an account yet? </Text>
+          <TouchableOpacity onPress={() => router.replace('/(auth)/welcome')}>
+            <Text style={styles.footerLink}>Create account</Text>
+          </TouchableOpacity>
+        </View>
+      </KeyboardAwareScrollView>
+    </View>
   );
 }
 
@@ -580,39 +495,40 @@ const styles = StyleSheet.create({
     letterSpacing: -0.3,
   },
   scrollContent: {
-    padding: 20,
+    paddingHorizontal: 20,
+    paddingTop: 24,
   },
   header: {
-    marginBottom: 16,
+    marginBottom: 20,
   },
   title: {
-    fontSize: 26,
+    fontSize: 28,
     fontWeight: '800',
     color: '#0F172A',
-    marginBottom: 6,
     letterSpacing: -0.5,
+    marginBottom: 6,
   },
   subtitle: {
     fontSize: 14,
-    color: '#64748B',
     lineHeight: 20,
+    color: '#64748B',
   },
   errorBanner: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FEF2F2',
+    backgroundColor: '#FEE2E2',
     borderWidth: 1,
-    borderColor: '#FECACA',
-    borderRadius: 12,
+    borderColor: '#FCA5A5',
     padding: 12,
+    borderRadius: 12,
     marginBottom: 16,
     gap: 8,
   },
   errorText: {
-    flex: 1,
-    color: '#DC2626',
+    color: '#B91C1C',
     fontSize: 13,
-    fontWeight: '500',
+    fontWeight: '600',
+    flex: 1,
   },
   quickAccessSection: {
     marginBottom: 18,
@@ -620,8 +536,8 @@ const styles = StyleSheet.create({
   quickAccessLabel: {
     fontSize: 11,
     fontWeight: '800',
-    color: '#64748B',
-    letterSpacing: 0.8,
+    color: '#94A3B8',
+    letterSpacing: 0.5,
     marginBottom: 8,
   },
   quickAccountBtn: {
@@ -644,143 +560,106 @@ const styles = StyleSheet.create({
   },
   quickAvatarText: {
     color: '#FFFFFF',
-    fontSize: 14,
     fontWeight: '800',
+    fontSize: 13,
   },
   quickAccountName: {
-    fontSize: 15,
+    fontSize: 14,
     fontWeight: '700',
     color: '#0F172A',
   },
   quickAccountEmail: {
     fontSize: 12,
-    color: '#64748B',
-  },
-  tabContainer: {
-    flexDirection: 'row',
-    backgroundColor: '#E2E8F0',
-    borderRadius: 12,
-    padding: 4,
-    marginBottom: 16,
-  },
-  tabButton: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 10,
-    borderRadius: 9,
-    gap: 6,
-  },
-  tabButtonActive: {
-    backgroundColor: '#FFFFFF',
-    shadowColor: '#000',
-    shadowOpacity: 0.05,
-    shadowOffset: { width: 0, height: 1 },
-    shadowRadius: 2,
-    elevation: 2,
-  },
-  tabButtonText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#64748B',
-  },
-  tabButtonTextActive: {
     color: '#1E60F4',
-    fontWeight: '700',
+    fontWeight: '500',
   },
   formCard: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 16,
+    borderRadius: 20,
     padding: 20,
-    shadowColor: '#0F172A',
-    shadowOpacity: 0.04,
-    shadowOffset: { width: 0, height: 2 },
-    shadowRadius: 8,
-    elevation: 2,
     borderWidth: 1,
-    borderColor: '#F1F5F9',
+    borderColor: '#E2E8F0',
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.04,
+    shadowRadius: 10,
+    elevation: 2,
+    marginBottom: 20,
   },
   inputLabel: {
     fontSize: 13,
-    fontWeight: '600',
+    fontWeight: '700',
     color: '#334155',
-    marginBottom: 6,
+    marginBottom: 8,
   },
   inputWrapper: {
     flexDirection: 'row',
     alignItems: 'center',
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
-    borderRadius: 12,
-    paddingHorizontal: 12,
+    borderWidth: 1.5,
+    borderColor: '#E2E8F0',
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    height: 52,
     backgroundColor: '#F8FAFC',
-    minHeight: 50,
     marginBottom: 16,
-  },
-  countryPrefix: {
-    fontSize: 15,
-    fontWeight: '600',
-    color: '#334155',
-    marginRight: 8,
   },
   textInput: {
     flex: 1,
     fontSize: 15,
     color: '#0F172A',
-    paddingVertical: 12,
   },
   methodSwitcherRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 6,
+    marginBottom: 8,
   },
   switchMethodLink: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '600',
     color: '#1E60F4',
   },
   primaryButton: {
     backgroundColor: '#1E60F4',
-    borderRadius: 12,
-    paddingVertical: 14,
+    height: 52,
+    borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: 4,
     shadowColor: '#1E60F4',
-    shadowOffset: { width: 0, height: 3 },
-    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.25,
+    shadowRadius: 8,
     elevation: 3,
   },
   buttonDisabled: {
-    opacity: 0.7,
+    opacity: 0.6,
   },
   primaryButtonText: {
     color: '#FFFFFF',
-    fontSize: 15,
+    fontSize: 16,
     fontWeight: '700',
   },
   otpHeader: {
     alignItems: 'center',
-    paddingVertical: 8,
+    marginBottom: 8,
   },
   otpTitle: {
-    fontSize: 18,
-    fontWeight: '700',
+    fontSize: 20,
+    fontWeight: '800',
     color: '#0F172A',
     marginTop: 8,
     marginBottom: 4,
   },
   otpSubtitle: {
-    fontSize: 13,
+    fontSize: 14,
     color: '#64748B',
     textAlign: 'center',
+    lineHeight: 20,
   },
   otpInput: {
+    letterSpacing: 6,
     fontSize: 24,
     fontWeight: '700',
-    letterSpacing: 10,
     textAlign: 'center',
   },
   backToInputBtn: {
@@ -788,17 +667,18 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 16,
-    gap: 4,
+    gap: 6,
   },
   backToInputText: {
     color: '#1E60F4',
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: '600',
   },
   dividerRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginVertical: 24,
+    marginVertical: 16,
+    gap: 12,
   },
   dividerLine: {
     flex: 1,
@@ -806,36 +686,31 @@ const styles = StyleSheet.create({
     backgroundColor: '#E2E8F0',
   },
   dividerText: {
-    paddingHorizontal: 12,
-    fontSize: 12,
-    fontWeight: '500',
+    fontSize: 13,
     color: '#94A3B8',
+    fontWeight: '500',
   },
   googleButton: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
-    borderRadius: 12,
-    paddingVertical: 14,
-    shadowColor: '#000',
-    shadowOpacity: 0.03,
-    shadowOffset: { width: 0, height: 1 },
-    shadowRadius: 2,
-    elevation: 1,
+    borderWidth: 1.5,
+    borderColor: '#E2E8F0',
+    height: 52,
+    borderRadius: 14,
+    marginBottom: 24,
   },
   googleButtonText: {
     fontSize: 15,
-    fontWeight: '600',
+    fontWeight: '700',
     color: '#0F172A',
   },
   footerRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: 24,
+    paddingBottom: 20,
   },
   footerText: {
     fontSize: 14,

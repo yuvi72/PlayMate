@@ -131,6 +131,30 @@ export default function RoomDetailsScreen() {
         }
     };
 
+    // Host marks match as completed
+    const handleCompleteMatch = () => {
+        if (!room) return;
+        Alert.alert(
+            'Complete Match',
+            `Mark "${room.title}" as completed? The game will be marked finished and removed from active lists.`,
+            [
+                { text: 'Keep Active', style: 'cancel' },
+                {
+                    text: 'Mark Completed',
+                    onPress: async () => {
+                        try {
+                            await DataService.completeRoom(room.id);
+                            setRoom({ ...room, completed: true, status: 'completed' });
+                            Alert.alert('Match Completed', 'This match has been marked as completed.');
+                        } catch {
+                            Alert.alert('Error', 'Failed to mark match as completed.');
+                        }
+                    },
+                },
+            ]
+        );
+    };
+
     // Host cancels match
     const handleCancelMatch = () => {
         if (!room) return;
@@ -234,10 +258,18 @@ export default function RoomDetailsScreen() {
                 contentContainerStyle={styles.scrollContent}
                 showsVerticalScrollIndicator={false}
             >
-                {/* SPORT TAG */}
-                <View style={styles.sportBadge}>
-                    <SportIcon sport={room.sport} size={18} />
-                    <Text style={styles.sportBadgeText}>{room.sport_name}</Text>
+                {/* SPORT TAG & STATUS */}
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
+                    <View style={styles.sportBadge}>
+                        <SportIcon sport={room.sport} size={18} />
+                        <Text style={styles.sportBadgeText}>{room.sport_name}</Text>
+                    </View>
+                    {room.completed && (
+                        <View style={styles.completedBadge}>
+                            <Ionicons name="checkmark-done-circle" size={15} color="#059669" />
+                            <Text style={styles.completedBadgeText}>Match Completed</Text>
+                        </View>
+                    )}
                 </View>
                 {/* ROOM TITLE */}
                 <Text style={styles.roomTitle}>{room.title}</Text>
@@ -388,7 +420,18 @@ export default function RoomDetailsScreen() {
                     </View>
                 )}
 
-                {/* HOST ACTIONS: CANCEL MATCH */}
+                {/* HOST ACTIONS: COMPLETE & CANCEL MATCH */}
+                {isHost && !room.completed && (
+                    <TouchableOpacity
+                        style={styles.completeMatchButton}
+                        activeOpacity={0.7}
+                        onPress={handleCompleteMatch}
+                    >
+                        <Ionicons name="checkmark-done-circle-outline" size={18} color="#059669" />
+                        <Text style={styles.completeMatchText}>Mark Match as Completed</Text>
+                    </TouchableOpacity>
+                )}
+
                 {isHost && (
                     <TouchableOpacity
                         style={styles.cancelMatchButton}
@@ -421,7 +464,29 @@ export default function RoomDetailsScreen() {
                     { paddingBottom: Math.max(insets.bottom + 8, 16) },
                 ]}
             >
-                {isHost ? (
+                {room.completed ? (
+                    membershipStatus === 'host' || membershipStatus === 'approved' ? (
+                        <View style={styles.actionRow}>
+                            <View style={[styles.hostingBanner, styles.completedBanner, { flex: 1 }]}>
+                                <Ionicons name="checkmark-circle" size={18} color="#059669" />
+                                <Text style={[styles.hostingBannerText, { color: '#047857' }]}>Match Ended</Text>
+                            </View>
+                            <TouchableOpacity
+                                style={[styles.chatBtn, { flex: 1.4 }]}
+                                activeOpacity={0.85}
+                                onPress={() => router.push(`/rooms/chat?id=${room.id}`)}
+                            >
+                                <Ionicons name="chatbubbles" size={18} color="#FFFFFF" />
+                                <Text style={styles.chatBtnText}>Team Chat</Text>
+                            </TouchableOpacity>
+                        </View>
+                    ) : (
+                        <View style={[styles.joinButton, styles.completedButton]}>
+                            <Ionicons name="checkmark-circle-outline" size={20} color="#64748B" />
+                            <Text style={styles.completedButtonText}>Match Completed</Text>
+                        </View>
+                    )
+                ) : isHost ? (
                     <View style={styles.actionRow}>
                         <View style={[styles.hostingBanner, { flex: 1 }]}>
                             <Ionicons name="shield-checkmark" size={18} color="#1E60F4" />
@@ -991,5 +1056,57 @@ const styles = StyleSheet.create({
         fontSize: 14,
         fontWeight: '700',
         color: '#DC2626',
+    },
+    completedBadge: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 5,
+        backgroundColor: '#ECFDF5',
+        borderWidth: 1,
+        borderColor: '#A7F3D0',
+        paddingHorizontal: 10,
+        paddingVertical: 5,
+        borderRadius: 9999,
+    },
+    completedBadgeText: {
+        fontSize: 12,
+        fontWeight: '700',
+        color: '#059669',
+    },
+    completeMatchButton: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 8,
+        marginTop: 20,
+        marginBottom: 6,
+        paddingVertical: 14,
+        borderRadius: 14,
+        borderWidth: 1,
+        borderColor: '#A7F3D0',
+        backgroundColor: '#ECFDF5',
+    },
+    completeMatchText: {
+        fontSize: 14,
+        fontWeight: '700',
+        color: '#059669',
+    },
+    completedBanner: {
+        backgroundColor: '#ECFDF5',
+        borderColor: '#A7F3D0',
+    },
+    completedButton: {
+        backgroundColor: '#F1F5F9',
+        borderWidth: 1,
+        borderColor: '#E2E8F0',
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 8,
+    },
+    completedButtonText: {
+        color: '#64748B',
+        fontSize: 15,
+        fontWeight: '700',
     },
 });

@@ -66,6 +66,7 @@ export interface Room {
   longitude: number;
   status: 'open' | 'full' | 'completed' | 'cancelled';
   created_at: string;
+  completed: boolean;
 }
 
 export interface CreateRoomInput {
@@ -142,6 +143,158 @@ export function generateUUID(): string {
     const v = c === 'x' ? r : (r & 0x3) | 0x8;
     return v.toString(16);
   });
+}
+
+/**
+ * Parses match date and time strings into a JavaScript Date object.
+ * Handles formats like:
+ * - "Sat, 18 Oct", "Sun, Oct 18", "Tue, 20 Oct"
+ * - "Today", "Tomorrow", "Yesterday"
+ * - "2026-10-19"
+ * - Time: "7:00 PM", "6:30 AM", "18:00"
+ */
+export function parseMatchDate(
+  dateText?: string | null,
+  timeText?: string | null,
+  createdAt?: string | null
+): Date | null {
+  if (!dateText && !timeText) return null;
+
+  const now = new Date();
+  const refDate = createdAt ? new Date(createdAt) : now;
+  let targetYear = !isNaN(refDate.getFullYear()) ? refDate.getFullYear() : now.getFullYear();
+  let targetMonth = -1;
+  let targetDay = -1;
+
+  const cleanDate = (dateText || '').trim().replace(/\u202F/g, ' ');
+  const lowerDate = cleanDate.toLowerCase();
+
+  if (lowerDate.includes('today')) {
+    targetYear = now.getFullYear();
+    targetMonth = now.getMonth();
+    targetDay = now.getDate();
+  } else if (lowerDate.includes('tomorrow')) {
+    const tmrw = new Date(now);
+    tmrw.setDate(tmrw.getDate() + 1);
+    targetYear = tmrw.getFullYear();
+    targetMonth = tmrw.getMonth();
+    targetDay = tmrw.getDate();
+  } else if (lowerDate.includes('yesterday')) {
+    const yest = new Date(now);
+    yest.setDate(yest.getDate() - 1);
+    targetYear = yest.getFullYear();
+    targetMonth = yest.getMonth();
+    targetDay = yest.getDate();
+  } else {
+    const isoMatch = cleanDate.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+    if (isoMatch) {
+      targetYear = parseInt(isoMatch[1], 10);
+      targetMonth = parseInt(isoMatch[2], 10) - 1;
+      targetDay = parseInt(isoMatch[3], 10);
+    } else {
+      const months = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+      let foundMonth = -1;
+      for (let i = 0; i < months.length; i++) {
+        const regex = new RegExp(`\\b${months[i]}[a-z]*\\b`, 'i');
+        if (regex.test(cleanDate)) {
+          foundMonth = i;
+          break;
+        }
+      }
+
+      const dayMatches = cleanDate.match(/\b([0-3]?[0-9])\b/g);
+      let foundDay = -1;
+      if (dayMatches) {
+        for (const m of dayMatches) {
+          const val = parseInt(m, 10);
+          if (val >= 1 && val <= 31) {
+            foundDay = val;
+            break;
+          }
+        }
+      }
+
+      const yearMatch = cleanDate.match(/\b(20\d{2})\b/);
+      if (yearMatch) {
+        targetYear = parseInt(yearMatch[1], 10);
+      }
+
+      if (foundMonth !== -1 && foundDay !== -1) {
+        targetMonth = foundMonth;
+        targetDay = foundDay;
+      } else {
+        const fallback = new Date(cleanDate);
+        if (!isNaN(fallback.getTime())) {
+          targetYear = fallback.getFullYear();
+          targetMonth = fallback.getMonth();
+          targetDay = fallback.getDate();
+        } else if (createdAt) {
+          targetYear = refDate.getFullYear();
+          targetMonth = refDate.getMonth();
+          targetDay = refDate.getDate();
+        }
+      }
+    }
+  }
+
+  if (targetMonth === -1 || targetDay === -1) return null;
+
+  let hours = 12;
+  let minutes = 0;
+  if (timeText) {
+    const cleanTime = timeText.trim().replace(/\u202F/g, ' ');
+    const timeMatch = cleanTime.match(/(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/i);
+    if (timeMatch) {
+      let h = parseInt(timeMatch[1], 10);
+      const m = timeMatch[2] ? parseInt(timeMatch[2], 10) : 0;
+      const meridiem = timeMatch[3]?.toLowerCase();
+      if (meridiem === 'pm' && h < 12) h += 12;
+      if (meridiem === 'am' && h === 12) h = 0;
+      hours = h;
+      minutes = m;
+    }
+  }
+
+  const result = new Date(targetYear, targetMonth, targetDay, hours, minutes, 0, 0);
+
+  if (!cleanDate.match(/\b(20\d{2})\b/) && createdAt) {
+    if (targetMonth < refDate.getMonth() - 2) {
+      result.setFullYear(refDate.getFullYear() + 1);
+    }
+  }
+
+  return isNaN(result.getTime()) ? null : result;
+}
+
+/**
+ * Checks whether a room's scheduled match has already passed or is completed.
+ */
+export function isGameCompleted(
+  room: Pick<Room, 'status' | 'date_text' | 'time_text' | 'created_at'>
+): boolean {
+  if (room.status === 'completed') {
+    return true;
+  }
+  if (room.status === 'cancelled') {
+    return false;
+  }
+  const matchDate = parseMatchDate(room.date_text, room.time_text, room.created_at);
+  if (matchDate && matchDate.getTime() < Date.now()) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Enriches a room object with the computed completed boolean variable.
+ */
+export function enrichRoom<T extends Omit<Room, 'completed'>>(room: T): T & { completed: boolean } {
+  const completed = isGameCompleted(room);
+  return {
+    ...room,
+    completed,
+    status: completed && room.status !== 'cancelled' ? 'completed' : room.status,
+  };
 }
 
 
@@ -336,23 +489,29 @@ export const DataService = {
       console.error('Error creating room in Supabase:', error);
       throw error;
     }
-    return data as Room;
+    return enrichRoom(data as Room);
   },
 
   /**
-   * Get all rooms from Supabase, with distance calculation and optional sport filter
+   * Get all rooms from Supabase, with distance calculation and optional sport filter.
+   * By default, completed and cancelled rooms are excluded.
    */
   async getRooms(filters?: {
     sport?: string;
     maxDistanceKm?: number;
     userLat?: number;
     userLng?: number;
+    includeCompleted?: boolean;
   }): Promise<(Room & { distanceKm?: number })[]> {
     let query = supabase
       .from('rooms')
       .select('*')
       .neq('status', 'cancelled')
       .order('created_at', { ascending: false });
+
+    if (!filters?.includeCompleted) {
+      query = query.neq('status', 'completed');
+    }
 
     if (filters?.sport && filters.sport.toLowerCase() !== 'all') {
       query = query.ilike('sport', filters.sport.toLowerCase());
@@ -364,11 +523,35 @@ export const DataService = {
       throw error;
     }
 
-    const rooms: Room[] = (data || []) as Room[];
+    const rawRooms = (data || []) as Room[];
+
+    // Auto-sync newly completed rooms to Supabase in background
+    const newlyCompletedIds = rawRooms
+      .filter((r) => r.status !== 'completed' && isGameCompleted(r))
+      .map((r) => r.id);
+    if (newlyCompletedIds.length > 0) {
+      supabase
+        .from('rooms')
+        .update({ status: 'completed' })
+        .in('id', newlyCompletedIds)
+        .then(({ error: syncErr }) => {
+          if (syncErr) {
+            console.warn('[DataService] Error auto-syncing completed status:', syncErr);
+          }
+        });
+    }
+
+    const enriched = rawRooms.map(enrichRoom);
+
+    // Only return non-completed rooms unless explicitly requested
+    const filtered = filters?.includeCompleted
+      ? enriched
+      : enriched.filter((r) => !r.completed && r.status !== 'completed');
+
     const userLat = filters?.userLat ?? 28.5700;
     const userLng = filters?.userLng ?? 77.3200;
 
-    const withDistance = rooms.map((r) => ({
+    const withDistance = filtered.map((r) => ({
       ...r,
       distanceKm: calculateDistanceKm(userLat, userLng, r.latitude, r.longitude),
     }));
@@ -395,23 +578,33 @@ export const DataService = {
       console.error('Error fetching room by id from Supabase:', error);
       throw error;
     }
-    return data as Room | null;
+    if (!data) return null;
+    return enrichRoom(data as Room);
   },
 
   /**
-   * Get games for the current user (hosted, approved, or pending) from Supabase
+   * Get games for the current user (hosted, approved, or pending) from Supabase.
+   * By default, returns only non-completed games unless includeCompleted: true.
    */
-  async getUserGames(userId?: string): Promise<(Room & { userRole?: 'host' | 'approved' | 'pending' })[]> {
+  async getUserGames(
+    userId?: string,
+    options?: { includeCompleted?: boolean }
+  ): Promise<(Room & { userRole?: 'host' | 'approved' | 'pending' })[]> {
     if (!userId) return [];
 
     // 1. Rooms hosted by this user
-    const { data: hostedRooms, error: hostErr } = await supabase
+    let hostQuery = supabase
       .from('rooms')
       .select('*')
       .or(`host_id.eq.${userId},host_id.eq.me`)
       .neq('status', 'cancelled')
       .order('created_at', { ascending: false });
 
+    if (!options?.includeCompleted) {
+      hostQuery = hostQuery.neq('status', 'completed');
+    }
+
+    const { data: hostedRooms, error: hostErr } = await hostQuery;
     if (hostErr) {
       console.error('Error fetching hosted games:', hostErr);
     }
@@ -427,30 +620,63 @@ export const DataService = {
       console.error('Error fetching member games:', memberErr);
     }
 
-    const hosted: (Room & { userRole?: 'host' | 'approved' | 'pending' })[] = (hostedRooms || []).map((r) => ({
-      ...r,
-      userRole: 'host' as const,
-    }));
-
-    let joined: (Room & { userRole?: 'host' | 'approved' | 'pending' })[] = [];
+    let joinedRooms: Room[] = [];
     if (memberRows && memberRows.length > 0) {
       const roomIds = memberRows.map((m) => m.room_id);
-      const { data: joinedRooms, error: joinedErr } = await supabase
+      let joinedQuery = supabase
         .from('rooms')
         .select('*')
         .in('id', roomIds)
         .neq('status', 'cancelled');
 
-      if (!joinedErr && joinedRooms) {
-        const memberStatusMap = new Map(memberRows.map((m) => [m.room_id, m.status]));
-        joined = joinedRooms.map((room) => ({
-          ...room,
-          userRole: (memberStatusMap.get(room.id) as 'approved' | 'pending') || 'pending',
-        }));
+      if (!options?.includeCompleted) {
+        joinedQuery = joinedQuery.neq('status', 'completed');
+      }
+
+      const { data: joinedData, error: joinedErr } = await joinedQuery;
+      if (!joinedErr && joinedData) {
+        joinedRooms = joinedData as Room[];
       }
     }
 
-    return [...hosted, ...joined];
+    const rawAll = [...((hostedRooms || []) as Room[]), ...joinedRooms];
+
+    // Auto-sync newly completed rooms to Supabase in background
+    const newlyCompletedIds = rawAll
+      .filter((r) => r.status !== 'completed' && isGameCompleted(r))
+      .map((r) => r.id);
+    if (newlyCompletedIds.length > 0) {
+      supabase
+        .from('rooms')
+        .update({ status: 'completed' })
+        .in('id', newlyCompletedIds)
+        .then(({ error: syncErr }) => {
+          if (syncErr) {
+            console.warn('[DataService] Error auto-syncing completed status:', syncErr);
+          }
+        });
+    }
+
+    const memberStatusMap = new Map((memberRows || []).map((m) => [m.room_id, m.status]));
+
+    const hosted: (Room & { userRole?: 'host' | 'approved' | 'pending' })[] = (
+      (hostedRooms || []) as Room[]
+    ).map((r) => ({
+      ...enrichRoom(r),
+      userRole: 'host' as const,
+    }));
+
+    const joined: (Room & { userRole?: 'host' | 'approved' | 'pending' })[] = joinedRooms.map((room) => ({
+      ...enrichRoom(room),
+      userRole: (memberStatusMap.get(room.id) as 'approved' | 'pending') || 'pending',
+    }));
+
+    const allGames = [...hosted, ...joined];
+
+    if (!options?.includeCompleted) {
+      return allGames.filter((g) => !g.completed && g.status !== 'completed');
+    }
+    return allGames;
   },
 
   /**
@@ -569,6 +795,22 @@ export const DataService = {
     }
 
     return member as RoomMember;
+  },
+
+  /**
+   * Host marks a match as completed in Supabase
+   */
+  async completeRoom(roomId: string): Promise<boolean> {
+    const { error } = await supabase
+      .from('rooms')
+      .update({ status: 'completed' })
+      .eq('id', roomId);
+
+    if (error) {
+      console.error('Error completing room in Supabase:', error);
+      return false;
+    }
+    return true;
   },
 
   /**
@@ -779,7 +1021,7 @@ export const DataService = {
         },
         (payload) => {
           if (payload.new) {
-            onRoomChange(payload.new as Room);
+            onRoomChange(enrichRoom(payload.new as Room));
           }
         }
       )
@@ -799,7 +1041,8 @@ export const DataService = {
    */
   async getUserStats(userId?: string): Promise<{ hosted: number; joined: number; total: number }> {
     if (!userId) return { hosted: 0, joined: 0, total: 0 };
-    const games = await this.getUserGames(userId);
+    // Include completed games in overall history statistics
+    const games = await this.getUserGames(userId, { includeCompleted: true });
     const hosted = games.filter((g) => g.userRole === 'host').length;
     const joined = games.filter((g) => g.userRole === 'approved').length;
     return { hosted, joined, total: hosted + joined };

@@ -47,8 +47,16 @@ export default function HomeDashboardScreen() {
             }),
           ]);
           if (isMounted) {
-            setMyGames(games);
-            setOpenRooms(rooms.filter((r) => r.host_id !== user?.id && r.host_id !== 'me'));
+            setMyGames(games.filter((g) => !g.completed && g.status !== 'completed'));
+            setOpenRooms(
+              rooms.filter(
+                (r) =>
+                  !r.completed &&
+                  r.status !== 'completed' &&
+                  r.host_id !== user?.id &&
+                  r.host_id !== 'me'
+              )
+            );
           }
         } catch (err) {
           console.warn('[HomeDashboard] loadData error:', err);

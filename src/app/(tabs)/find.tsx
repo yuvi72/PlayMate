@@ -47,7 +47,7 @@ export default function FindRoomsScreen() {
       userLat: activeLocation.lat,
       userLng: activeLocation.lng,
     });
-    setRooms(list);
+    setRooms(list.filter((r) => !r.completed && r.status !== 'completed'));
   }, [maxKm, activeLocation.lat, activeLocation.lng]);
 
   useFocusEffect(
