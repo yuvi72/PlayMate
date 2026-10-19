@@ -15,6 +15,7 @@
     },
     "android": {
       "package": "com.playmate.app",
+      "versionCode": 4,
       "adaptiveIcon": {
         "backgroundColor": "#17153D",
         "foregroundImage": "./assets/images/android-icon-foreground.png",

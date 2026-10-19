@@ -300,6 +300,15 @@ export const DataService = {
    * Create a new room hosted by the logged-in user in Supabase
    */
   async createRoom(input: CreateRoomInput): Promise<Room> {
+    const safeLat =
+      typeof input.latitude === 'number' && !Number.isNaN(input.latitude)
+        ? input.latitude
+        : 28.5700;
+    const safeLng =
+      typeof input.longitude === 'number' && !Number.isNaN(input.longitude)
+        ? input.longitude
+        : 77.3200;
+
     const payload = {
       host_id: input.host_id,
       host_name: input.host_name,
@@ -312,8 +321,8 @@ export const DataService = {
       players_needed: input.players_needed,
       spots_filled: 1, // The host is the first player!
       skill_level: input.skill_level,
-      latitude: input.latitude ?? 28.5700,
-      longitude: input.longitude ?? 77.3200,
+      latitude: safeLat,
+      longitude: safeLng,
       status: 'open',
     };
 

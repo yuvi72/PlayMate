@@ -197,6 +197,15 @@ export default function CreateRoomScreen() {
       const sportObj = SPORTS.find((s) => s.id === selectedSport);
       const hostName = user?.firstName || user?.fullName || 'Host';
       const hostId = user?.id || 'me';
+      const safeLat =
+        typeof roomCoordinates.latitude === 'number' && !Number.isNaN(roomCoordinates.latitude)
+          ? roomCoordinates.latitude
+          : location.latitude || 28.5700;
+      const safeLng =
+        typeof roomCoordinates.longitude === 'number' && !Number.isNaN(roomCoordinates.longitude)
+          ? roomCoordinates.longitude
+          : location.longitude || 77.3200;
+
       const newRoom = await DataService.createRoom({
         host_id: hostId,
         host_name: hostName,
@@ -208,8 +217,8 @@ export default function CreateRoomScreen() {
         time_text: timeText.trim(),
         players_needed: playersNeeded,
         skill_level: selectedSkill,
-        latitude: roomCoordinates.latitude,
-        longitude: roomCoordinates.longitude,
+        latitude: safeLat,
+        longitude: safeLng,
       });
       Alert.alert('Room Created 🎉', `"${newRoom.title}" has been hosted successfully!`, [
         {
@@ -217,8 +226,13 @@ export default function CreateRoomScreen() {
           onPress: () => router.replace('/(tabs)'),
         },
       ]);
-    } catch {
-      Alert.alert('Error', 'Failed to create room. Please try again.');
+    } catch (err: any) {
+      console.error('[CreateRoom Error]:', err);
+      const message =
+        err?.message ||
+        err?.error_description ||
+        'Failed to create room. Please try again.';
+      Alert.alert('Error Creating Room', message);
     } finally {
       setLoading(false);
     }

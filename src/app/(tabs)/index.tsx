@@ -29,19 +29,35 @@ export default function HomeDashboardScreen() {
   // Automatically re-fetches whenever you return to the Home tab or location changes!
   useFocusEffect(
     useCallback(() => {
+      let isMounted = true;
       async function loadData() {
-        const [games, rooms] = await Promise.all([
-          DataService.getUserGames(user?.id),
-          DataService.getRooms({
-            maxDistanceKm: 15,
-            userLat: location.latitude,
-            userLng: location.longitude,
-          }),
-        ]);
-        setMyGames(games);
-        setOpenRooms(rooms.filter((r) => r.host_id !== user?.id && r.host_id !== 'me'));
+        try {
+          const [games, rooms] = await Promise.all([
+            DataService.getUserGames(user?.id).catch((err) => {
+              console.warn('[HomeDashboard] getUserGames error:', err);
+              return [];
+            }),
+            DataService.getRooms({
+              maxDistanceKm: 15,
+              userLat: location.latitude,
+              userLng: location.longitude,
+            }).catch((err) => {
+              console.warn('[HomeDashboard] getRooms error:', err);
+              return [];
+            }),
+          ]);
+          if (isMounted) {
+            setMyGames(games);
+            setOpenRooms(rooms.filter((r) => r.host_id !== user?.id && r.host_id !== 'me'));
+          }
+        } catch (err) {
+          console.warn('[HomeDashboard] loadData error:', err);
+        }
       }
       loadData();
+      return () => {
+        isMounted = false;
+      };
     }, [user, location.latitude, location.longitude])
   );
 
